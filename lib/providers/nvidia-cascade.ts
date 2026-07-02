@@ -61,7 +61,7 @@ export const nvidiaCascadeProvider: CascadeProvider = {
     const { id } = await transcriptResponse.json();
     console.log('[nvidia-cascade] Transcript ID creado:', id);
 
-    // Poll hasta que la transcripción esté lista
+    // Poll hasta que la transcripción esté lista (polling agresivo para baja latencia)
     let transcript;
     while (true) {
       const pollResponse = await fetch(`https://api.assemblyai.com/v2/transcript/${id}`, {
@@ -75,12 +75,14 @@ export const nvidiaCascadeProvider: CascadeProvider = {
       transcript = await pollResponse.json();
 
       if (transcript.status === 'completed') {
+        console.log('[nvidia-cascade] Transcripción completada:', transcript.text);
         return transcript.text;
       } else if (transcript.status === 'error') {
         throw new Error(`AssemblyAI transcription error: ${transcript.error}`);
       }
 
-      await new Promise((resolve) => setTimeout(resolve, 1000));
+      // Reducido de 1000ms a 250ms para menor latencia
+      await new Promise((resolve) => setTimeout(resolve, 250));
     }
   },
 

@@ -87,6 +87,9 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
   const handleAudioBlob = async (blob: Blob, mimeType: string) => {
     if (!sessionTokenRef.current) return;
 
+    const t0 = performance.now();
+    console.log(`⏱️ [${new Date().toISOString()}] Inicio procesamiento de audio`);
+
     try {
       setRecordingState('processing');
 
@@ -97,6 +100,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       });
 
       // Paso 1: Transcribir
+      const t1 = performance.now();
       const form = new FormData();
       form.append('sessionToken', sessionTokenRef.current);
       form.append('step', 'transcribe');
@@ -119,6 +123,8 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       }
 
       const { text: userText } = await transcribeRes.json();
+      const t2 = performance.now();
+      console.log(`⏱️ Transcripción: ${((t2 - t1) / 1000).toFixed(2)}s`);
       console.log('[VoiceSession] Texto transcrito:', userText);
 
       // Agregar subtítulo del usuario
@@ -136,6 +142,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       messagesRef.current.push({ role: 'user', content: userText });
 
       // Paso 2: Obtener respuesta del coach
+      const t3 = performance.now();
       console.log('[VoiceSession] Solicitando respuesta del coach...');
       const respondRes = await fetch('/api/cascade', {
         method: 'POST',
@@ -152,6 +159,8 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       }
 
       const { text: coachText } = await respondRes.json();
+      const t4 = performance.now();
+      console.log(`⏱️ Generación respuesta (NVIDIA): ${((t4 - t3) / 1000).toFixed(2)}s`);
       console.log('[VoiceSession] Respuesta del coach:', coachText);
 
       // Agregar subtítulo del coach
@@ -169,6 +178,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       messagesRef.current.push({ role: 'assistant', content: coachText });
 
       // Paso 3: Convertir respuesta a audio
+      const t5 = performance.now();
       console.log('[VoiceSession] Generando audio del coach...');
       const speakRes = await fetch('/api/cascade', {
         method: 'POST',
@@ -184,18 +194,62 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
         throw new Error(`TTS falló (${speakRes.status})`);
       }
 
-      const audioBlob = await speakRes.blob();
-      console.log('[VoiceSession] Audio recibido:', audioBlob.size, 'bytes');
+      // Streaming de audio: empezar a reproducir mientras descarga
+      // Crear un ReadableStream que va acumulando chunks
+      const reader = speakRes.body?.getReader();
+      if (!reader) throw new Error('No se puede leer el stream de audio');
 
-      // Reproducir audio
-      const audioUrl = URL.createObjectURL(audioBlob);
-      if (!audioElementRef.current) {
-        audioElementRef.current = new Audio();
+      const chunks: Uint8Array[] = [];
+      let totalBytes = 0;
+
+      // Leer el primer chunk y empezar reproducción inmediatamente
+      const { value: firstChunk } = await reader.read();
+      if (firstChunk) {
+        chunks.push(firstChunk);
+        totalBytes += firstChunk.length;
+
+        // Crear blob con primer chunk y empezar reproducción
+        const partialBlob = new Blob([firstChunk], { type: 'audio/mpeg' });
+        const audioUrl = URL.createObjectURL(partialBlob);
+        if (!audioElementRef.current) {
+          audioElementRef.current = new Audio();
+        }
+        audioElementRef.current.src = audioUrl;
+        audioElementRef.current.play().catch(() => {
+          // Si falla con primer chunk, esperaremos a tener más datos
+        });
+
+        const t6 = performance.now();
+        console.log(`⏱️ Primer chunk recibido (inicio reproducción): ${((t6 - t5) / 1000).toFixed(2)}s`);
       }
-      audioElementRef.current.src = audioUrl;
-      await audioElementRef.current.play();
 
-      console.log('[VoiceSession] Reproduciendo audio del coach...');
+      // Seguir descargando el resto en background
+      reader.read().then(function processChunk({ done, value }): any {
+        if (done) {
+          // Todo descargado, reemplazar con audio completo
+          const fullBlob = new Blob(chunks, { type: 'audio/mpeg' });
+          const fullUrl = URL.createObjectURL(fullBlob);
+          if (audioElementRef.current) {
+            const currentTime = audioElementRef.current.currentTime;
+            audioElementRef.current.src = fullUrl;
+            audioElementRef.current.currentTime = currentTime;
+            audioElementRef.current.play();
+          }
+          console.log('[VoiceSession] Audio completo descargado:', totalBytes, 'bytes');
+          return;
+        }
+
+        if (value) {
+          chunks.push(value);
+          totalBytes += value.length;
+        }
+
+        return reader.read().then(processChunk);
+      });
+
+      const t7 = performance.now();
+      console.log(`⏱️ TOTAL hasta inicio reproducción: ${((t7 - t1) / 1000).toFixed(2)}s`);
+      console.log(`⏱️ Latencia percibida por usuario: ${((t7 - t0) / 1000).toFixed(2)}s`);
     } catch (err) {
       console.error('[VoiceSession] Error procesando audio:', err);
       setError(err instanceof Error ? err.message : 'error_procesando_audio');
