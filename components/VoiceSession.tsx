@@ -194,58 +194,19 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
         throw new Error(`TTS falló (${speakRes.status})`);
       }
 
-      // Streaming de audio: empezar a reproducir mientras descarga
-      // Crear un ReadableStream que va acumulando chunks
-      const reader = speakRes.body?.getReader();
-      if (!reader) throw new Error('No se puede leer el stream de audio');
+      // Por ahora descargar todo antes de reproducir (streaming causaba problemas de tipo)
+      const audioBlob = await speakRes.blob();
+      const t6 = performance.now();
+      console.log(`⏱️ Generación TTS (ElevenLabs): ${((t6 - t5) / 1000).toFixed(2)}s`);
+      console.log('[VoiceSession] Audio recibido:', audioBlob.size, 'bytes');
 
-      const chunks: Uint8Array[] = [];
-      let totalBytes = 0;
-
-      // Leer el primer chunk y empezar reproducción inmediatamente
-      const { value: firstChunk } = await reader.read();
-      if (firstChunk) {
-        chunks.push(firstChunk);
-        totalBytes += firstChunk.length;
-
-        // Crear blob con primer chunk y empezar reproducción
-        const partialBlob = new Blob([firstChunk], { type: 'audio/mpeg' });
-        const audioUrl = URL.createObjectURL(partialBlob);
-        if (!audioElementRef.current) {
-          audioElementRef.current = new Audio();
-        }
-        audioElementRef.current.src = audioUrl;
-        audioElementRef.current.play().catch(() => {
-          // Si falla con primer chunk, esperaremos a tener más datos
-        });
-
-        const t6 = performance.now();
-        console.log(`⏱️ Primer chunk recibido (inicio reproducción): ${((t6 - t5) / 1000).toFixed(2)}s`);
+      // Reproducir audio
+      const audioUrl = URL.createObjectURL(audioBlob);
+      if (!audioElementRef.current) {
+        audioElementRef.current = new Audio();
       }
-
-      // Seguir descargando el resto en background
-      reader.read().then(function processChunk({ done, value }): any {
-        if (done) {
-          // Todo descargado, reemplazar con audio completo
-          const fullBlob = new Blob(chunks, { type: 'audio/mpeg' });
-          const fullUrl = URL.createObjectURL(fullBlob);
-          if (audioElementRef.current) {
-            const currentTime = audioElementRef.current.currentTime;
-            audioElementRef.current.src = fullUrl;
-            audioElementRef.current.currentTime = currentTime;
-            audioElementRef.current.play();
-          }
-          console.log('[VoiceSession] Audio completo descargado:', totalBytes, 'bytes');
-          return;
-        }
-
-        if (value) {
-          chunks.push(value);
-          totalBytes += value.length;
-        }
-
-        return reader.read().then(processChunk);
-      });
+      audioElementRef.current.src = audioUrl;
+      await audioElementRef.current.play();
 
       const t7 = performance.now();
       console.log(`⏱️ TOTAL hasta inicio reproducción: ${((t7 - t1) / 1000).toFixed(2)}s`);

@@ -114,6 +114,17 @@ export const nvidiaCascadeProvider: CascadeProvider = {
       preview: text.substring(0, 100),
     });
 
+    // ElevenLabs free tier tiene límite de ~2500 caracteres por request
+    // Si el texto es muy largo, truncamos
+    const maxLength = 2000;
+    const textToSpeak = text.length > maxLength
+      ? text.substring(0, maxLength) + '...'
+      : text;
+
+    if (text.length > maxLength) {
+      console.warn(`[nvidia-cascade] Texto truncado de ${text.length} a ${maxLength} caracteres`);
+    }
+
     // ElevenLabs TTS
     const response = await fetch(
       `https://api.elevenlabs.io/v1/text-to-speech/${config.elevenlabs.voiceId}`,
@@ -124,7 +135,7 @@ export const nvidiaCascadeProvider: CascadeProvider = {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          text,
+          text: textToSpeak,
           model_id: 'eleven_multilingual_v2',
           voice_settings: {
             stability: 0.5,
