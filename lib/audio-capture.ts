@@ -1,0 +1,248 @@
+/**
+ * Helper para captura de audio del navegador con VAD (Voice Activity Detection) simple.
+ *
+ * Uso:
+ *   const capture = new AudioCapture();
+ *   await capture.start();
+ *   capture.onAudioReady = (blob) => { ... enviar a backend ... };
+ *   capture.startRecording(); // o usar el VAD automático
+ */
+
+export type RecordingState = 'idle' | 'recording' | 'processing';
+
+export interface AudioCaptureOptions {
+  /** Tiempo de silencio en ms para considerar que el usuario terminó de hablar (VAD) */
+  silenceThreshold?: number;
+  /** Nivel mínimo de volumen para considerar que hay actividad de voz (0-255) */
+  volumeThreshold?: number;
+  /** Usar VAD automático (true) o modo manual con startRecording/stopRecording (false) */
+  autoDetectSilence?: boolean;
+}
+
+export class AudioCapture {
+  private mediaStream: MediaStream | null = null;
+  private mediaRecorder: MediaRecorder | null = null;
+  private audioContext: AudioContext | null = null;
+  private analyser: AnalyserNode | null = null;
+  private silenceTimer: NodeJS.Timeout | null = null;
+  private vadCheckInterval: NodeJS.Timeout | null = null;
+
+  private options: Required<AudioCaptureOptions>;
+  private _state: RecordingState = 'idle';
+  private audioChunks: Blob[] = [];
+
+  /** Callback cuando hay un blob de audio listo para enviar */
+  onAudioReady?: (blob: Blob, mimeType: string) => void;
+
+  /** Callback cuando cambia el estado de grabación */
+  onStateChange?: (state: RecordingState) => void;
+
+  constructor(options: AudioCaptureOptions = {}) {
+    this.options = {
+      silenceThreshold: options.silenceThreshold ?? 1500, // 1.5s de silencio
+      volumeThreshold: options.volumeThreshold ?? 20,     // nivel mínimo de volumen
+      autoDetectSilence: options.autoDetectSilence ?? true,
+    };
+  }
+
+  get state(): RecordingState {
+    return this._state;
+  }
+
+  private setState(state: RecordingState) {
+    this._state = state;
+    this.onStateChange?.(state);
+  }
+
+  /** Solicitar permiso de micrófono e inicializar el stream */
+  async start(): Promise<void> {
+    try {
+      this.mediaStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+
+      // Configurar análisis de volumen para VAD
+      if (this.options.autoDetectSilence) {
+        this.audioContext = new AudioContext();
+        const source = this.audioContext.createMediaStreamSource(this.mediaStream);
+        this.analyser = this.audioContext.createAnalyser();
+        this.analyser.fftSize = 512;
+        source.connect(this.analyser);
+      }
+
+      console.log('[AudioCapture] Micrófono inicializado');
+    } catch (err) {
+      console.error('[AudioCapture] Error al acceder al micrófono:', err);
+      throw new Error(
+        err instanceof Error
+          ? `No se pudo acceder al micrófono: ${err.message}`
+          : 'No se pudo acceder al micrófono'
+      );
+    }
+  }
+
+  /** Iniciar grabación manualmente (modo push-to-talk) */
+  startRecording(): void {
+    if (!this.mediaStream) {
+      throw new Error('Debes llamar a start() primero');
+    }
+
+    if (this._state === 'recording') {
+      console.warn('[AudioCapture] Ya está grabando');
+      return;
+    }
+
+    this.audioChunks = [];
+
+    const mimeType = this.getSupportedMimeType();
+    this.mediaRecorder = new MediaRecorder(this.mediaStream, { mimeType });
+
+    this.mediaRecorder.ondataavailable = (event) => {
+      if (event.data.size > 0) {
+        this.audioChunks.push(event.data);
+      }
+    };
+
+    this.mediaRecorder.onstop = () => {
+      this.handleRecordingStop();
+    };
+
+    this.mediaRecorder.start();
+    this.setState('recording');
+
+    // Si VAD automático está activado, monitorear el volumen
+    if (this.options.autoDetectSilence) {
+      this.startVAD();
+    }
+
+    console.log('[AudioCapture] Grabación iniciada');
+  }
+
+  /** Detener grabación manualmente */
+  stopRecording(): void {
+    if (this._state !== 'recording' || !this.mediaRecorder) {
+      return;
+    }
+
+    this.stopVAD();
+    this.mediaRecorder.stop();
+    console.log('[AudioCapture] Grabación detenida manualmente');
+  }
+
+  /** Detener captura y liberar recursos */
+  stop(): void {
+    this.stopRecording();
+
+    if (this.mediaStream) {
+      this.mediaStream.getTracks().forEach((track) => track.stop());
+      this.mediaStream = null;
+    }
+
+    if (this.audioContext) {
+      this.audioContext.close();
+      this.audioContext = null;
+    }
+
+    this.analyser = null;
+    this.setState('idle');
+    console.log('[AudioCapture] Captura detenida');
+  }
+
+  /** Monitorear volumen y detectar silencio (VAD simple) */
+  private startVAD(): void {
+    if (!this.analyser) return;
+
+    this.vadCheckInterval = setInterval(() => {
+      if (!this.analyser || this._state !== 'recording') {
+        this.stopVAD();
+        return;
+      }
+
+      const volume = this.getVolume();
+
+      if (volume > this.options.volumeThreshold) {
+        // Hay actividad de voz, reiniciar el timer de silencio
+        if (this.silenceTimer) {
+          clearTimeout(this.silenceTimer);
+          this.silenceTimer = null;
+        }
+      } else {
+        // Silencio detectado
+        if (!this.silenceTimer) {
+          this.silenceTimer = setTimeout(() => {
+            console.log('[AudioCapture] Silencio detectado, deteniendo grabación');
+            this.stopRecording();
+          }, this.options.silenceThreshold);
+        }
+      }
+    }, 100); // Chequear cada 100ms
+  }
+
+  private stopVAD(): void {
+    if (this.vadCheckInterval) {
+      clearInterval(this.vadCheckInterval);
+      this.vadCheckInterval = null;
+    }
+
+    if (this.silenceTimer) {
+      clearTimeout(this.silenceTimer);
+      this.silenceTimer = null;
+    }
+  }
+
+  /** Calcular volumen actual del micrófono (0-255) */
+  private getVolume(): number {
+    if (!this.analyser) return 0;
+
+    const dataArray = new Uint8Array(this.analyser.frequencyBinCount);
+    this.analyser.getByteFrequencyData(dataArray);
+
+    // Promedio del volumen de todas las frecuencias
+    const sum = dataArray.reduce((acc, val) => acc + val, 0);
+    return sum / dataArray.length;
+  }
+
+  /** Manejar el final de la grabación */
+  private handleRecordingStop(): void {
+    this.setState('processing');
+
+    if (this.audioChunks.length === 0) {
+      console.warn('[AudioCapture] No hay datos de audio grabados');
+      this.setState('idle');
+      return;
+    }
+
+    const mimeType = this.mediaRecorder?.mimeType ?? 'audio/webm';
+    const blob = new Blob(this.audioChunks, { type: mimeType });
+
+    console.log(`[AudioCapture] Blob de audio listo: ${blob.size} bytes, ${mimeType}`);
+
+    this.onAudioReady?.(blob, mimeType);
+    this.audioChunks = [];
+    this.setState('idle');
+  }
+
+  /** Determinar el mejor formato de audio soportado por el navegador */
+  private getSupportedMimeType(): string {
+    const types = [
+      'audio/webm;codecs=opus',
+      'audio/webm',
+      'audio/ogg;codecs=opus',
+      'audio/mp4',
+    ];
+
+    for (const type of types) {
+      if (MediaRecorder.isTypeSupported(type)) {
+        console.log(`[AudioCapture] Usando formato: ${type}`);
+        return type;
+      }
+    }
+
+    console.warn('[AudioCapture] Usando formato por defecto (puede no ser compatible)');
+    return '';
+  }
+}
