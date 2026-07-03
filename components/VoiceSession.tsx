@@ -127,7 +127,8 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       console.log(`⏱️ Transcripción: ${((t2 - t1) / 1000).toFixed(2)}s`);
       console.log('[VoiceSession] Texto transcrito:', userText);
 
-      // Agregar subtítulo del usuario
+      // Agregar subtítulo del usuario con timestamp
+      const elapsedMs = startedAt ? Date.now() - startedAt : 0;
       setSubtitles((prev) => [
         ...prev,
         {
@@ -135,6 +136,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
           speaker: 'user',
           text: userText,
           isFinal: true,
+          timestamp: elapsedMs,
         },
       ]);
 
@@ -163,7 +165,9 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       console.log(`⏱️ Generación respuesta (NVIDIA): ${((t4 - t3) / 1000).toFixed(2)}s`);
       console.log('[VoiceSession] Respuesta del coach:', coachText);
 
-      // Agregar subtítulo del coach
+      // Agregar subtítulo del coach con timestamp y audio URL
+      const audioUrl = URL.createObjectURL(audioBlob);
+      const elapsedMs = startedAt ? Date.now() - startedAt : 0;
       setSubtitles((prev) => [
         ...prev,
         {
@@ -171,6 +175,8 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
           speaker: 'coach',
           text: coachText,
           isFinal: true,
+          timestamp: elapsedMs,
+          audioUrl,
         },
       ]);
 
@@ -200,8 +206,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       console.log(`⏱️ Generación TTS (ElevenLabs): ${((t6 - t5) / 1000).toFixed(2)}s`);
       console.log('[VoiceSession] Audio recibido:', audioBlob.size, 'bytes');
 
-      // Reproducir audio
-      const audioUrl = URL.createObjectURL(audioBlob);
+      // Reproducir audio (el audioUrl ya fue guardado en el subtitle)
       if (!audioElementRef.current) {
         audioElementRef.current = new Audio();
       }
@@ -341,64 +346,109 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       {state === 'connecting' && <p>Conectando…</p>}
 
       {state === 'active' && startedAt !== null && (
-        <>
-          <SessionTimer maxMinutes={5} startedAt={startedAt} onExpire={endSession} />
-
-          <div style={{ marginBottom: '1rem' }}>
-            <strong>Estado:</strong>{' '}
-            {recordingState === 'idle' && 'Esperando...'}
-            {recordingState === 'recording' && '🔴 Grabando...'}
-            {recordingState === 'processing' && '⏳ Procesando...'}
+        <div style={{ display: 'flex', flexDirection: 'column', height: '80vh', maxWidth: '800px', margin: '0 auto' }}>
+          {/* Header con timer y estado */}
+          <div style={{ padding: '1rem', borderBottom: '1px solid #ddd', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <SessionTimer maxMinutes={5} startedAt={startedAt} onExpire={endSession} />
+            <div style={{ fontSize: '0.9rem', color: '#666' }}>
+              {recordingState === 'idle' && ''}
+              {recordingState === 'recording' && '🔴 Grabando...'}
+              {recordingState === 'processing' && '⏳ Procesando...'}
+            </div>
+            <button onClick={endSession} style={{ padding: '0.4rem 0.8rem', fontSize: '0.85rem' }}>
+              Terminar
+            </button>
           </div>
 
-          {/* Controles de grabación manual */}
-          <div style={{ marginBottom: '1rem' }}>
+          {/* Área de conversación (scroll) */}
+          <div style={{ flex: 1, overflowY: 'auto', padding: '1rem' }}>
+            <Subtitles entries={subtitles} />
+          </div>
+
+          {/* Área de texto opcional (colapsable) */}
+          {pastedText.length > 0 || recordingState === 'idle' ? (
+            <div style={{ padding: '0.5rem 1rem', background: '#f9f9f9', borderTop: '1px solid #ddd' }}>
+              <details>
+                <summary style={{ cursor: 'pointer', fontSize: '0.85rem', marginBottom: '0.5rem' }}>
+                  📄 Enviar texto para analizar
+                </summary>
+                <textarea
+                  placeholder="Pega un párrafo, artículo o tema... Sophia lo leerá y te hará preguntas."
+                  value={pastedText}
+                  onChange={(e) => setPastedText(e.target.value)}
+                  rows={3}
+                  style={{ width: '100%', padding: '0.5rem', fontSize: '0.9rem', border: '1px solid #ccc', borderRadius: '4px' }}
+                  disabled={recordingState === 'processing'}
+                />
+                <button
+                  onClick={sendPastedText}
+                  disabled={pastedText.trim().length === 0 || recordingState === 'processing'}
+                  style={{ marginTop: '0.5rem', padding: '0.4rem 0.8rem', fontSize: '0.85rem' }}
+                >
+                  📤 Enviar
+                </button>
+              </details>
+            </div>
+          ) : null}
+
+          {/* Botón de micrófono fijo en la parte inferior */}
+          <div style={{ padding: '1.5rem', textAlign: 'center', borderTop: '2px solid #ddd', background: '#fff' }}>
             {recordingState === 'idle' && (
               <button
                 onClick={() => audioCaptureRef.current?.startRecording()}
-                style={{ padding: '0.5rem 1rem', fontSize: '1rem' }}
+                style={{
+                  width: '80px',
+                  height: '80px',
+                  borderRadius: '50%',
+                  border: '3px solid #0066cc',
+                  background: '#fff',
+                  cursor: 'pointer',
+                  fontSize: '2.5rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  transition: 'all 0.2s',
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.background = '#0066cc';
+                  e.currentTarget.style.transform = 'scale(1.1)';
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.background = '#fff';
+                  e.currentTarget.style.transform = 'scale(1)';
+                }}
               >
-                🎤 Mantén presionado y habla
+                🎤
               </button>
             )}
             {recordingState === 'recording' && (
               <button
                 onClick={() => audioCaptureRef.current?.stopRecording()}
-                style={{ padding: '0.5rem 1rem', fontSize: '1rem', background: 'red', color: 'white' }}
+                style={{
+                  width: '80px',
+                  height: '80px',
+                  borderRadius: '50%',
+                  border: 'none',
+                  background: 'red',
+                  color: 'white',
+                  cursor: 'pointer',
+                  fontSize: '2rem',
+                  animation: 'pulse 1.5s infinite',
+                }}
               >
-                ⏹️ Detener grabación
+                ⏹️
               </button>
             )}
-            {recordingState === 'processing' && <p>Procesando audio...</p>}
+            {recordingState === 'processing' && (
+              <div style={{ fontSize: '2rem' }}>⏳</div>
+            )}
+            <div style={{ marginTop: '0.5rem', fontSize: '0.85rem', color: '#666' }}>
+              {recordingState === 'idle' && 'Toca para hablar'}
+              {recordingState === 'recording' && 'Hablando... Toca para detener'}
+              {recordingState === 'processing' && 'Sophia está pensando...'}
+            </div>
           </div>
-
-          <Subtitles entries={subtitles} />
-
-          <div style={{ marginTop: '1rem', padding: '1rem', background: '#f5f5f5', borderRadius: '8px' }}>
-            <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 'bold' }}>
-              📄 ¿Quieres conversar sobre un texto específico?
-            </label>
-            <textarea
-              placeholder="Pega aquí un párrafo, artículo o tema en inglés o español... El coach lo leerá y te hará preguntas sobre él."
-              value={pastedText}
-              onChange={(e) => setPastedText(e.target.value)}
-              rows={4}
-              style={{ width: '100%', padding: '0.5rem', fontSize: '0.9rem' }}
-              disabled={recordingState === 'processing'}
-            />
-            <button
-              onClick={sendPastedText}
-              disabled={pastedText.trim().length === 0 || recordingState === 'processing'}
-              style={{ marginTop: '0.5rem' }}
-            >
-              📤 Enviar texto al coach
-            </button>
-          </div>
-
-          <button onClick={endSession} style={{ marginTop: '1rem' }}>
-            Terminar sesión
-          </button>
-        </>
+        </div>
       )}
 
       {state === 'ended' && (

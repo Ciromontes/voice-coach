@@ -7,6 +7,8 @@ export interface SubtitleEntry {
   speaker: 'user' | 'coach';
   text: string;
   isFinal: boolean;
+  timestamp?: number; // Timestamp relativo al inicio de la sesión (en ms)
+  audioUrl?: string; // URL del audio para reproducir (solo para coach)
 }
 
 export interface ProviderOption {

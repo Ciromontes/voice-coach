@@ -10,7 +10,18 @@ body {
 }
 
 main {
-  max-width: 640px;
+  max-width: 800px;
   margin: 0 auto;
   padding: 2rem 1rem;
+}
+
+@keyframes pulse {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.05);
+    opacity: 0.8;
+  }
 }
