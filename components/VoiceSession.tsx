@@ -165,21 +165,6 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       console.log(`⏱️ Generación respuesta (NVIDIA): ${((t4 - t3) / 1000).toFixed(2)}s`);
       console.log('[VoiceSession] Respuesta del coach:', coachText);
 
-      // Agregar subtítulo del coach con timestamp y audio URL
-      const audioUrl = URL.createObjectURL(audioBlob);
-      const elapsedMs = startedAt ? Date.now() - startedAt : 0;
-      setSubtitles((prev) => [
-        ...prev,
-        {
-          id: `coach-${Date.now()}`,
-          speaker: 'coach',
-          text: coachText,
-          isFinal: true,
-          timestamp: elapsedMs,
-          audioUrl,
-        },
-      ]);
-
       // Agregar al historial de mensajes
       messagesRef.current.push({ role: 'assistant', content: coachText });
 
@@ -200,13 +185,28 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
         throw new Error(`TTS falló (${speakRes.status})`);
       }
 
-      // Por ahora descargar todo antes de reproducir (streaming causaba problemas de tipo)
+      // Descargar audio completo
       const audioBlob = await speakRes.blob();
       const t6 = performance.now();
       console.log(`⏱️ Generación TTS (ElevenLabs): ${((t6 - t5) / 1000).toFixed(2)}s`);
       console.log('[VoiceSession] Audio recibido:', audioBlob.size, 'bytes');
 
-      // Reproducir audio (el audioUrl ya fue guardado en el subtitle)
+      // Crear URL del audio y guardar en subtitle
+      const audioUrl = URL.createObjectURL(audioBlob);
+      const elapsedMs = startedAt ? Date.now() - startedAt : 0;
+      setSubtitles((prev) => [
+        ...prev,
+        {
+          id: `coach-${Date.now()}`,
+          speaker: 'coach',
+          text: coachText,
+          isFinal: true,
+          timestamp: elapsedMs,
+          audioUrl,
+        },
+      ]);
+
+      // Reproducir audio
       if (!audioElementRef.current) {
         audioElementRef.current = new Audio();
       }
@@ -256,6 +256,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       const userMessage = `[Texto para analizar]: ${pastedText}`;
       messagesRef.current.push({ role: 'user', content: userMessage });
 
+      const elapsedMs = startedAt ? Date.now() - startedAt : 0;
       setSubtitles((prev) => [
         ...prev,
         {
@@ -263,6 +264,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
           speaker: 'user',
           text: `[Envié texto para analizar]`,
           isFinal: true,
+          timestamp: elapsedMs,
         },
       ]);
 
@@ -283,16 +285,6 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
 
       const { text: coachText } = await respondRes.json();
 
-      setSubtitles((prev) => [
-        ...prev,
-        {
-          id: `coach-${Date.now()}`,
-          speaker: 'coach',
-          text: coachText,
-          isFinal: true,
-        },
-      ]);
-
       messagesRef.current.push({ role: 'assistant', content: coachText });
 
       // Convertir respuesta a audio
@@ -309,6 +301,20 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       if (speakRes.ok) {
         const audioBlob = await speakRes.blob();
         const audioUrl = URL.createObjectURL(audioBlob);
+        const elapsedMs = startedAt ? Date.now() - startedAt : 0;
+
+        setSubtitles((prev) => [
+          ...prev,
+          {
+            id: `coach-${Date.now()}`,
+            speaker: 'coach',
+            text: coachText,
+            isFinal: true,
+            timestamp: elapsedMs,
+            audioUrl,
+          },
+        ]);
+
         if (!audioElementRef.current) {
           audioElementRef.current = new Audio();
         }
