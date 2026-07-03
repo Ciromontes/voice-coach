@@ -128,7 +128,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       console.log('[VoiceSession] Texto transcrito:', userText);
 
       // Agregar subtítulo del usuario con timestamp
-      const elapsedMs = startedAt ? Date.now() - startedAt : 0;
+      const userElapsedMs = startedAt ? Date.now() - startedAt : 0;
       setSubtitles((prev) => [
         ...prev,
         {
@@ -136,7 +136,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
           speaker: 'user',
           text: userText,
           isFinal: true,
-          timestamp: elapsedMs,
+          timestamp: userElapsedMs,
         },
       ]);
 
@@ -193,7 +193,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
 
       // Crear URL del audio y guardar en subtitle
       const audioUrl = URL.createObjectURL(audioBlob);
-      const elapsedMs = startedAt ? Date.now() - startedAt : 0;
+      const coachElapsedMs = startedAt ? Date.now() - startedAt : 0;
       setSubtitles((prev) => [
         ...prev,
         {
@@ -201,7 +201,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
           speaker: 'coach',
           text: coachText,
           isFinal: true,
-          timestamp: elapsedMs,
+          timestamp: coachElapsedMs,
           audioUrl,
         },
       ]);
@@ -256,7 +256,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       const userMessage = `[Texto para analizar]: ${pastedText}`;
       messagesRef.current.push({ role: 'user', content: userMessage });
 
-      const elapsedMs = startedAt ? Date.now() - startedAt : 0;
+      const textElapsedMs = startedAt ? Date.now() - startedAt : 0;
       setSubtitles((prev) => [
         ...prev,
         {
@@ -264,7 +264,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
           speaker: 'user',
           text: `[Envié texto para analizar]`,
           isFinal: true,
-          timestamp: elapsedMs,
+          timestamp: textElapsedMs,
         },
       ]);
 
@@ -301,7 +301,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       if (speakRes.ok) {
         const audioBlob = await speakRes.blob();
         const audioUrl = URL.createObjectURL(audioBlob);
-        const elapsedMs = startedAt ? Date.now() - startedAt : 0;
+        const textCoachElapsedMs = startedAt ? Date.now() - startedAt : 0;
 
         setSubtitles((prev) => [
           ...prev,
@@ -310,7 +310,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
             speaker: 'coach',
             text: coachText,
             isFinal: true,
-            timestamp: elapsedMs,
+            timestamp: textCoachElapsedMs,
             audioUrl,
           },
         ]);
