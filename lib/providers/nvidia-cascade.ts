@@ -1,15 +1,16 @@
 import { config, COACH_SYSTEM_PROMPT } from '@/lib/config';
 import type { CascadeProvider, ChatMessage } from './types';
+import { nvidiaTTS } from './nvidia-tts';
+import { detectLanguage, toBCP47 } from '@/lib/language-detector';
 
 /**
- * Stack híbrido gratuito:
- * - AssemblyAI para ASR (transcripción)
- * - NVIDIA NIM (DeepSeek V4 Flash) para razonamiento
- * - ElevenLabs para TTS (síntesis de voz)
+ * Stack 100% gratuito:
+ * - AssemblyAI para ASR (transcripción) - tier gratuito
+ * - NVIDIA NIM (DeepSeek V4 Flash) para razonamiento - gratuito
+ * - NVIDIA Magpie TTS para síntesis de voz - gratuito, sin límites
  *
- * Este proveedor usa NVIDIA solo para el paso de razonamiento (chat/completions),
- * que SÍ está confirmado como compatible con formato OpenAI. ASR y TTS usan
- * servicios dedicados con APIs REST simples.
+ * NVIDIA se usa tanto para razonamiento (chat/completions) como para TTS.
+ * Fallback a ElevenLabs solo si NVIDIA TTS falla y hay API key configurada.
  */
 export const nvidiaCascadeProvider: CascadeProvider = {
   async transcribe(audio: ArrayBuffer, mimeType: string): Promise<string> {
@@ -109,49 +110,76 @@ export const nvidiaCascadeProvider: CascadeProvider = {
   },
 
   async speak(text: string): Promise<ArrayBuffer> {
-    console.log('[nvidia-cascade] Generando TTS para texto:', {
+    console.log('[nvidia-cascade] Generando TTS con NVIDIA Magpie:', {
       length: text.length,
       preview: text.substring(0, 100),
     });
 
-    // ElevenLabs free tier tiene límite de ~2500 caracteres por request
-    // Si el texto es muy largo, truncamos
-    const maxLength = 2000;
-    const textToSpeak = text.length > maxLength
-      ? text.substring(0, maxLength) + '...'
-      : text;
+    // Detectar idioma del texto para seleccionar la voz correcta
+    const language = detectLanguage(text);
+    const bcp47Language = toBCP47(language);
 
-    if (text.length > maxLength) {
-      console.warn(`[nvidia-cascade] Texto truncado de ${text.length} a ${maxLength} caracteres`);
-    }
+    console.log('[nvidia-cascade] Idioma detectado:', { detected: language, bcp47: bcp47Language });
 
-    // ElevenLabs TTS
-    const response = await fetch(
-      `https://api.elevenlabs.io/v1/text-to-speech/${config.elevenlabs.voiceId}`,
-      {
-        method: 'POST',
-        headers: {
-          'xi-api-key': config.elevenlabs.apiKey(),
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          text: textToSpeak,
-          model_id: 'eleven_multilingual_v2',
-          voice_settings: {
-            stability: 0.5,
-            similarity_boost: 0.75,
-          },
-        }),
+    // Usar NVIDIA TTS (gratuito, sin límite de créditos)
+    try {
+      const audio = await nvidiaTTS({
+        text,
+        language: bcp47Language,
+        // La voz se selecciona automáticamente según el idioma en nvidia-tts.ts
+      });
+
+      console.log('[nvidia-cascade] TTS exitoso con NVIDIA, audio generado:', audio.byteLength, 'bytes');
+      return audio;
+
+    } catch (error) {
+      console.error('[nvidia-cascade] Error con NVIDIA TTS:', error);
+
+      // Si NVIDIA falla, intentar fallback a ElevenLabs (si está configurado)
+      if (process.env.ELEVENLABS_API_KEY) {
+        console.warn('[nvidia-cascade] Intentando fallback a ElevenLabs...');
+        return await elevenLabsFallback(text);
       }
-    );
 
-    if (!response.ok) {
-      const errorText = await response.text();
-      console.error('[nvidia-cascade] TTS failed:', errorText);
-      throw new Error(`ElevenLabs TTS failed (${response.status}): ${errorText}`);
+      throw error;
     }
-
-    console.log('[nvidia-cascade] TTS exitoso, audio generado');
-    return response.arrayBuffer();
   },
 };
+
+/**
+ * Fallback a ElevenLabs (solo si hay API key configurada)
+ * Útil cuando el usuario tiene créditos disponibles
+ */
+async function elevenLabsFallback(text: string): Promise<ArrayBuffer> {
+  const maxLength = 2000;
+  const textToSpeak = text.length > maxLength
+    ? text.substring(0, maxLength) + '...'
+    : text;
+
+  const response = await fetch(
+    `https://api.elevenlabs.io/v1/text-to-speech/${config.elevenlabs.voiceId}`,
+    {
+      method: 'POST',
+      headers: {
+        'xi-api-key': config.elevenlabs.apiKey(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        text: textToSpeak,
+        model_id: 'eleven_multilingual_v2',
+        voice_settings: {
+          stability: 0.5,
+          similarity_boost: 0.75,
+        },
+      }),
+    }
+  );
+
+  if (!response.ok) {
+    const errorText = await response.text();
+    throw new Error(`ElevenLabs TTS failed (${response.status}): ${errorText}`);
+  }
+
+  console.log('[nvidia-cascade] Fallback a ElevenLabs exitoso');
+  return response.arrayBuffer();
+}
