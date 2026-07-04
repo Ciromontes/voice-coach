@@ -23,6 +23,7 @@ export const config = {
   },
   nvidia: {
     apiKey: () => requireEnv('NVIDIA_API_KEY'),
+    ttsApiKey: () => process.env.NVIDIA_TTS_API_KEY || requireEnv('NVIDIA_API_KEY'),
     chatModel: process.env.NVIDIA_CHAT_MODEL ?? 'deepseek-ai/deepseek-v4-flash',
     baseUrl: 'https://integrate.api.nvidia.com/v1',
   },

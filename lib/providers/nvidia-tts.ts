@@ -68,7 +68,7 @@ async function nvidiaTTSHosted(options: NvidiaTTSOptions): Promise<ArrayBuffer> 
     const response = await fetch(`${baseUrl}/audio/speech`, {
       method: 'POST',
       headers: {
-        'Authorization': `Bearer ${config.nvidia.apiKey()}`,
+        'Authorization': `Bearer ${config.nvidia.ttsApiKey()}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
