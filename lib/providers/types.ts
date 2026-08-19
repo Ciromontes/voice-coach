@@ -32,6 +32,8 @@ export type SessionInit = RealtimeSessionInit | CascadeSessionInit;
  * openai-cascade y nvidia-cascade son intercambiables porque ambos cumplen esta interfaz,
  * aunque las llamadas HTTP por debajo sean a APIs distintas.
  */
+export type TTSProvider = 'nvidia' | 'elevenlabs' | 'gemini';
+
 export interface CascadeProvider {
   /** Paso 1: audio del usuario -> texto transcrito. */
   transcribe(audio: ArrayBuffer, mimeType: string): Promise<string>;
@@ -40,5 +42,5 @@ export interface CascadeProvider {
   respond(messages: ChatMessage[]): Promise<string>;
 
   /** Paso 3: texto de respuesta -> audio (bytes, típicamente mp3/wav). */
-  speak(text: string): Promise<ArrayBuffer>;
+  speak(text: string, ttsProvider?: TTSProvider): Promise<ArrayBuffer>;
 }

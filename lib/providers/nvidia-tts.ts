@@ -65,25 +65,36 @@ async function nvidiaTTSHosted(options: NvidiaTTSOptions): Promise<ArrayBuffer> 
   const baseUrl = 'https://integrate.api.nvidia.com/v1';
 
   try {
+    const requestBody = {
+      model: 'magpie-tts-multilingual',
+      text: text,
+      language: language,
+      voice: voice,
+      sample_rate: sampleRate,
+      response_format: 'wav',
+    };
+
+    console.log('[nvidia-tts] Request body:', JSON.stringify(requestBody, null, 2));
+
     const response = await fetch(`${baseUrl}/audio/speech`, {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${config.nvidia.ttsApiKey()}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({
-        model: 'magpie-tts-multilingual',
-        text: text,
-        language: language,
-        voice: voice,
-        sample_rate: sampleRate,
-        response_format: 'wav',
-      }),
+      body: JSON.stringify(requestBody),
     });
+
+    console.log('[nvidia-tts] Response status:', response.status, response.statusText);
 
     if (!response.ok) {
       const errorText = await response.text();
-      console.error('[nvidia-tts] Hosted API failed:', errorText);
+      console.error('[nvidia-tts] Hosted API failed:', {
+        status: response.status,
+        statusText: response.statusText,
+        error: errorText,
+        endpoint: `${baseUrl}/audio/speech`,
+      });
       throw new Error(`NVIDIA TTS hosted failed (${response.status}): ${errorText}`);
     }
 

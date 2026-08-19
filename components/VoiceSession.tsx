@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AudioCapture, type RecordingState } from '@/lib/audio-capture';
 import ProviderSelector from './ProviderSelector';
+import TTSSelector from './TTSSelector';
 import SessionTimer from './SessionTimer';
 import Subtitles from './Subtitles';
 import type { ProviderId, SubtitleEntry } from '@/types/session';
@@ -15,6 +16,7 @@ interface Props {
 }
 
 type SessionState = 'idle' | 'connecting' | 'active' | 'ended';
+type TTSProvider = 'nvidia' | 'elevenlabs' | 'gemini';
 
 export default function VoiceSession({ password, provider, onProviderChange }: Props) {
   const [state, setState] = useState<SessionState>('idle');
@@ -23,6 +25,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
   const [pastedText, setPastedText] = useState('');
   const [startedAt, setStartedAt] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [ttsProvider, setTtsProvider] = useState<TTSProvider>('nvidia');
 
   const sessionTokenRef = useRef<string | null>(null);
   const messagesRef = useRef<ChatMessage[]>([]);
@@ -170,7 +173,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
 
       // Paso 3: Convertir respuesta a audio
       const t5 = performance.now();
-      console.log('[VoiceSession] Generando audio del coach...');
+      console.log('[VoiceSession] Generando audio del coach...', { ttsProvider });
       const speakRes = await fetch('/api/cascade', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -178,6 +181,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
           sessionToken: sessionTokenRef.current,
           step: 'speak',
           text: coachText,
+          ttsProvider, // nvidia | elevenlabs | gemini
         }),
       });
 
@@ -188,7 +192,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       // Descargar audio completo
       const audioBlob = await speakRes.blob();
       const t6 = performance.now();
-      console.log(`⏱️ Generación TTS (ElevenLabs): ${((t6 - t5) / 1000).toFixed(2)}s`);
+      console.log(`⏱️ Generación TTS (${ttsProvider.toUpperCase()}): ${((t6 - t5) / 1000).toFixed(2)}s`);
       console.log('[VoiceSession] Audio recibido:', audioBlob.size, 'bytes');
 
       // Crear URL del audio y guardar en subtitle
@@ -345,6 +349,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       {state === 'idle' && (
         <>
           <ProviderSelector value={provider} onChange={onProviderChange} />
+          <TTSSelector value={ttsProvider} onChange={setTtsProvider} disabled={false} />
           <button onClick={startSession}>Iniciar sesión de práctica</button>
         </>
       )}

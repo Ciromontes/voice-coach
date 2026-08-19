@@ -67,10 +67,20 @@ export async function POST(req: NextRequest) {
 
     if (step === 'speak') {
       const text = body?.text;
+      const ttsProvider = body?.ttsProvider || 'nvidia'; // nvidia | elevenlabs | gemini
       if (typeof text !== 'string') {
         return NextResponse.json({ error: 'invalid_text' }, { status: 400 });
       }
-      const audio = await provider.speak(text);
+
+      // Log para debugging
+      console.log('[cascade/route] TTS request:', {
+        provider: payload.provider,
+        ttsProvider,
+        textLength: text.length,
+        preview: text.substring(0, 50),
+      });
+
+      const audio = await provider.speak(text, ttsProvider);
       return new NextResponse(audio, { headers: { 'Content-Type': 'audio/mpeg' } });
     }
 

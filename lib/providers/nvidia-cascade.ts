@@ -89,28 +89,57 @@ export const nvidiaCascadeProvider: CascadeProvider = {
 
   async respond(messages: ChatMessage[]): Promise<string> {
     // NVIDIA NIM - DeepSeek V4 Flash (confirmado compatible con formato OpenAI)
-    const response = await fetch(`${config.nvidia.baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${config.nvidia.apiKey()}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: config.nvidia.chatModel,
-        messages: [{ role: 'system', content: COACH_SYSTEM_PROMPT }, ...messages],
-      }),
+    const requestBody = {
+      model: config.nvidia.chatModel,
+      messages: [{ role: 'system', content: COACH_SYSTEM_PROMPT }, ...messages],
+    };
+
+    console.log('[nvidia-cascade] Enviando request a NVIDIA NIM:', {
+      endpoint: `${config.nvidia.baseUrl}/chat/completions`,
+      model: config.nvidia.chatModel,
+      messageCount: messages.length,
     });
 
-    if (!response.ok) {
-      throw new Error(`NVIDIA NIM respond failed (${response.status}): ${await response.text()}`);
-    }
+    try {
+      const response = await fetch(`${config.nvidia.baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${config.nvidia.apiKey()}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(requestBody),
+      });
 
-    const data = await response.json();
-    return data.choices?.[0]?.message?.content ?? '';
+      console.log('[nvidia-cascade] Response status:', response.status, response.statusText);
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        console.error('[nvidia-cascade] NVIDIA NIM respond failed:', {
+          status: response.status,
+          statusText: response.statusText,
+          error: errorText,
+          endpoint: `${config.nvidia.baseUrl}/chat/completions`,
+          model: config.nvidia.chatModel,
+        });
+        throw new Error(`NVIDIA NIM respond failed (${response.status}): ${errorText}`);
+      }
+
+      const data = await response.json();
+      const content = data.choices?.[0]?.message?.content ?? '';
+      console.log('[nvidia-cascade] Respuesta recibida:', {
+        contentLength: content.length,
+        preview: content.substring(0, 100),
+      });
+      return content;
+    } catch (error) {
+      console.error('[nvidia-cascade] Error en respond:', error);
+      throw error;
+    }
   },
 
-  async speak(text: string): Promise<ArrayBuffer> {
-    console.log('[nvidia-cascade] Generando TTS con NVIDIA Magpie:', {
+  async speak(text: string, ttsProvider: 'nvidia' | 'elevenlabs' | 'gemini' = 'nvidia'): Promise<ArrayBuffer> {
+    console.log('[nvidia-cascade] Generando TTS:', {
+      provider: ttsProvider,
       length: text.length,
       preview: text.substring(0, 100),
     });
@@ -121,7 +150,18 @@ export const nvidiaCascadeProvider: CascadeProvider = {
 
     console.log('[nvidia-cascade] Idioma detectado:', { detected: language, bcp47: bcp47Language });
 
-    // Usar NVIDIA TTS (gratuito, sin límite de créditos)
+    // Usar el proveedor TTS seleccionado por el usuario
+    if (ttsProvider === 'elevenlabs') {
+      console.log('[nvidia-cascade] Usuario eligió ElevenLabs, usando directamente');
+      return await elevenLabsFallback(text);
+    }
+
+    if (ttsProvider === 'gemini') {
+      console.log('[nvidia-cascade] Usuario eligió Gemini, pero no está implementado aún');
+      throw new Error('Gemini TTS no está implementado todavía - por favor usa NVIDIA o ElevenLabs');
+    }
+
+    // Por defecto o si eligió 'nvidia': intentar NVIDIA TTS primero
     try {
       const audio = await nvidiaTTS({
         text,
@@ -135,9 +175,9 @@ export const nvidiaCascadeProvider: CascadeProvider = {
     } catch (error) {
       console.error('[nvidia-cascade] Error con NVIDIA TTS:', error);
 
-      // Si NVIDIA falla, intentar fallback a ElevenLabs (si está configurado)
+      // Si NVIDIA falla Y el usuario no eligió explícitamente NVIDIA, intentar fallback
       if (process.env.ELEVENLABS_API_KEY) {
-        console.warn('[nvidia-cascade] Intentando fallback a ElevenLabs...');
+        console.warn('[nvidia-cascade] NVIDIA falló, intentando fallback a ElevenLabs...');
         return await elevenLabsFallback(text);
       }
 

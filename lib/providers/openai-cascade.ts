@@ -48,7 +48,8 @@ export const openaiCascadeProvider: CascadeProvider = {
     return data.output_text ?? data.output?.[0]?.content?.[0]?.text ?? '';
   },
 
-  async speak(text: string): Promise<ArrayBuffer> {
+  async speak(text: string, _ttsProvider?: 'nvidia' | 'elevenlabs' | 'gemini'): Promise<ArrayBuffer> {
+    // OpenAI cascade siempre usa su propio TTS (ignoramos ttsProvider)
     const response = await fetch(`${config.openai.baseUrl}/audio/speech`, {
       method: 'POST',
       headers: {
