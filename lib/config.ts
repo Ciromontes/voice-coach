@@ -24,7 +24,9 @@ export const config = {
   nvidia: {
     apiKey: () => requireEnv('NVIDIA_API_KEY'),
     ttsApiKey: () => process.env.NVIDIA_TTS_API_KEY || requireEnv('NVIDIA_API_KEY'),
-    chatModel: process.env.NVIDIA_CHAT_MODEL ?? 'deepseek-ai/deepseek-v4-flash',
+    chatModel: process.env.NVIDIA_CHAT_MODEL ?? 'nvidia/nemotron-3.5-lightning-30b-a3b',   
+    //chatModel: process.env.NVIDIA_CHAT_MODEL ?? 'moonshotai/kimi-k2-instruct-0905',
+    //chatModel: process.env.NVIDIA_CHAT_MODEL ?? 'deepseek-ai/deepseek-v4-flash',
     baseUrl: 'https://integrate.api.nvidia.com/v1',
   },
   assemblyai: {
