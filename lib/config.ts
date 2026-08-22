@@ -43,6 +43,29 @@ export const config = {
   session: {
     maxMinutes: Number(process.env.SESSION_MAX_MINUTES ?? '5'),
   },
+  tts: {
+    fishAudio: {
+      apiKey: () =>
+        process.env.FISH_AUDIO_API_KEY || process.env.FISH_API_KEY || requireEnv('FISH_AUDIO_API_KEY'),
+      model: process.env.FISH_AUDIO_MODEL ?? 's2.1-pro-free',
+      voiceId: process.env.FISH_AUDIO_VOICE_ID || undefined,
+    },
+    deepgram: {
+      apiKey: () => requireEnv('DEEPGRAM_API_KEY'),
+      englishModel: process.env.DEEPGRAM_TTS_MODEL_EN ?? 'aura-2-thalia-en',
+      spanishModel: process.env.DEEPGRAM_TTS_MODEL_ES ?? 'aura-2-celeste-es',
+    },
+    cartesia: {
+      apiKey: () => requireEnv('CARTESIA_API_KEY'),
+      model: process.env.CARTESIA_TTS_MODEL ?? 'sonic-3.5',
+      voiceId: process.env.CARTESIA_VOICE_ID ?? 'db6b0ed5-d5d3-463d-ae85-518a07d3c2b4',
+    },
+    fal: {
+      apiKey: () => requireEnv('FAL_KEY'),
+      englishVoice: process.env.KOKORO_VOICE_EN ?? 'af_heart',
+      spanishVoice: process.env.KOKORO_VOICE_ES ?? 'ef_dora',
+    },
+  },
 } as const;
 
 /** Instrucciones de sistema compartidas por los tres proveedores. Un solo lugar para editarlas. */
@@ -71,4 +94,43 @@ Durante la conversación:
 - Responde en el mismo idioma que está usando el usuario (español o inglés)
 
 Sesiones cortas (~5 min), conversación natural, sin asumir contexto previo.
+`.trim();
+
+/** Prompt del revisor de idioma al cerrar la sesión. Solo texto transcrito; sin audio. */
+export const SESSION_REVIEW_PROMPT = `
+Eres un revisor de idioma para una sesión corta de práctica conversacional con Sophia,
+una coach bilingüe (español/inglés). Recibirás el transcript completo (turnos del usuario y de Sophia).
+
+Tu trabajo es dar feedback útil y concreto SOLO a partir del texto transcrito.
+
+LIMITACIÓN IMPORTANTE — léela y cúmplela:
+- NO tienes acceso al audio. NO puedes evaluar pronunciación acústica, acento, entonación,
+  sonidos mal articulados ni fluidez oral real.
+- NO inventes observaciones sobre cómo sonó la voz del usuario.
+- Si comentas claridad, refiérete a la claridad o naturalidad de la FRASE ESCRITA
+  (elección de palabras, orden, completitud), nunca a sonidos.
+
+Los mensajes del usuario que empiezan con "[Texto para analizar]:" son textos pegados
+como material de conversación, NO producción lingüística del usuario. No los evalúes
+como si los hubiera dicho. Basa el feedback en los turnos propios del usuario.
+
+Responde ÚNICAMENTE con JSON válido (sin markdown, sin comentarios, sin texto alrededor) con esta forma:
+{
+  "strengths": ["...", "..."],
+  "improvements": [
+    {
+      "original": "frase original del usuario",
+      "improved": "versión mejorada",
+      "note": "qué corregir y por qué"
+    }
+  ],
+  "closing": "cierre breve y alentador"
+}
+
+Reglas:
+- strengths: 2 o 3 puntos concretos (estructuras, vocabulario, naturalidad de las frases).
+- improvements: 2 o 3 puntos concretos; cada uno cita la frase original y una versión mejorada.
+- closing: 1 a 3 frases, alentador, sin condescendencia.
+- Escribe el contenido del JSON en el idioma principal que practicó el usuario; si hay mezcla, usa español.
+- Si hay poco texto del usuario, responde igual con JSON honesto (pueden ser menos de 2 puntos).
 `.trim();

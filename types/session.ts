@@ -29,3 +29,67 @@ export const PROVIDER_OPTIONS: ProviderOption[] = [
     description: 'Costo $0. Cascada por turnos, con pequeñas pausas entre respuestas.',
   },
 ];
+
+export type TTSEngineId =
+  | 'cascade'
+  | 'fish-audio'
+  | 'deepgram'
+  | 'cartesia'
+  | 'kokoro'
+  | 'gemini';
+
+export interface TTSEngineOption {
+  id: TTSEngineId;
+  label: string;
+  description: string;
+  available: boolean;
+}
+
+export const TTS_ENGINE_OPTIONS: TTSEngineOption[] = [
+  {
+    id: 'cascade',
+    label: 'Cascada NVIDIA + ElevenLabs',
+    description: 'Ruta actual de la sesión. Síntesis con ElevenLabs.',
+    available: true,
+  },
+  {
+    id: 'fish-audio',
+    label: 'Fish Audio',
+    description: 'Solo TTS, vía /api/tts-benchmark.',
+    available: true,
+  },
+  {
+    id: 'deepgram',
+    label: 'Deepgram Aura-2',
+    description: 'Solo TTS, vía /api/tts-benchmark.',
+    available: true,
+  },
+  {
+    id: 'cartesia',
+    label: 'Cartesia Sonic',
+    description: 'Solo TTS, vía /api/tts-benchmark.',
+    available: true,
+  },
+  {
+    id: 'kokoro',
+    label: 'Kokoro / fal.ai',
+    description: 'Solo TTS, vía /api/tts-benchmark.',
+    available: true,
+  },
+  {
+    id: 'gemini',
+    label: 'Gemini',
+    description: 'Próximamente',
+    available: false,
+  },
+];
+
+export interface LanguageReview {
+  strengths: string[];
+  improvements: Array<{
+    original: string;
+    improved: string;
+    note: string;
+  }>;
+  closing: string;
+}

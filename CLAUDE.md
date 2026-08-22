@@ -18,9 +18,14 @@ es un resumen operativo para no tener que releerlo entero en cada sesión.
 ## Decisiones de arquitectura ya tomadas (no las reabras sin razón nueva)
 
 1. **Proveedor actual (MVP):** Stack híbrido gratuito, modo cascada:
-   - `nvidia-cascade` → **AssemblyAI** (ASR, transcripción) → **NVIDIA NIM** 
-     `deepseek-ai/deepseek-v4-flash` (razonamiento/coach) → **ElevenLabs** (TTS).
+   - `nvidia-cascade` → **AssemblyAI** (ASR, transcripción) → **NVIDIA NIM**
+     `nvidia/nemotron-3.5-lightning-30b-a3b` (razonamiento/coach, configurable en
+     `lib/config.ts`) → **ElevenLabs** (TTS, `ELEVENLABS_VOICE_ID`).
      Costo $0 con tiers gratuitos de cada servicio.
+   - Motores TTS alternativos (solo síntesis, no ASR ni LLM), seleccionables en
+     `TTSSelector` y servidos por `POST /api/tts-benchmark`: Fish Audio, Deepgram
+     Aura-2, Cartesia Sonic, Kokoro/fal.ai. Gemini aparece en la UI como
+     "Próximamente" y no es seleccionable.
    - **Razón:** NVIDIA NIM solo ofrece modelos de texto vía REST (`integrate.api.nvidia.com`).
      Los modelos de audio (Canary ASR, Riva TTS) requieren self-hosting con gRPC/Docker,
      incompatible con arquitectura serverless en Vercel.
@@ -69,10 +74,14 @@ voice-coach/
 │   ├── globals.css
 │   └── api/
 │       ├── session/route.ts     ← POST: valida password, abre sesión (realtime o cascada)
-│       └── cascade/route.ts     ← POST: orquesta un paso de cascada (transcribe/respond/speak)
+│       ├── cascade/route.ts     ← POST: orquesta un paso de cascada (transcribe/respond/speak)
+│       ├── tts-benchmark/route.ts ← POST: TTS aislado (fish-audio/deepgram/cartesia/kokoro)
+│       └── feedback/route.ts    ← POST: resumen de idioma al cerrar la sesión
 ├── lib/
 │   ├── config.ts                ← lectura y validación de variables de entorno
 │   ├── session-token.ts         ← firma/verifica el token corto de sesión (sin BD)
+│   ├── session-review.ts        ← llama al modelo de texto con el prompt de revisor
+│   ├── tts/                     ← motores TTS alternativos (solo síntesis)
 │   └── providers/
 │       ├── types.ts             ← interfaces ProviderId, CascadeProvider, ChatMessage
 │       ├── openai-realtime.ts   ← crea sesión Realtime + client_secret efímero
@@ -82,7 +91,9 @@ voice-coach/
 ├── components/
 │   ├── PasswordGate.tsx         ← pantalla de acceso con password compartida
 │   ├── ProviderSelector.tsx     ← toggle "Fluidez (OpenAI)" / "Gratis (NIM)"
+│   ├── TTSSelector.tsx          ← motor de síntesis (cascade / fish / deepgram / cartesia / kokoro)
 │   ├── SessionTimer.tsx         ← cuenta regresiva de 5 min, dispara cierre
+│   ├── SessionFeedback.tsx      ← resumen de idioma tras "Sesión terminada."
 │   ├── Subtitles.tsx            ← panel de subtítulos en vivo (usuario + IA)
 │   └── VoiceSession.tsx         ← orquestador de UI que consume la sesión activa
 ├── types/
@@ -98,8 +109,10 @@ voice-coach/
 **✅ Implementado (Iteración 1 completa):**
 - ✅ Interfaz `CascadeProvider` con proveedor `nvidia-cascade` funcional usando:
   - AssemblyAI para ASR (upload + poll pattern implementado)
-  - NVIDIA NIM DeepSeek V4 Flash para razonamiento (confirmado compatible con formato OpenAI)
-  - ElevenLabs para TTS multilingual
+  - NVIDIA NIM (`nvidia/nemotron-3.5-lightning-30b-a3b`) para razonamiento
+  - ElevenLabs para TTS multilingual (opción por defecto del selector)
+  - Motores TTS alternativos en `lib/tts/` + `POST /api/tts-benchmark`
+  - Resumen de feedback al cerrar la sesión (`POST /api/feedback`), no bloquea el cierre
 - ✅ `POST /api/session`: valida password y emite token de sesión firmado para modo cascada
 - ✅ `POST /api/cascade`: verifica token y ejecuta el paso pedido (`transcribe` | `respond` | `speak`)
 - ✅ `lib/config.ts` actualizado con configuración del stack híbrido gratuito
@@ -145,7 +158,8 @@ código como scaffold pero **no están testeados** porque no hay acceso a la API
 **Opcionales (para el futuro):**
 - `OPENAI_API_KEY` — cuando tengas acceso, para modos Realtime y Cascade de OpenAI
 - `ELEVENLABS_VOICE_ID` — cambiar voz (default: voz femenina multilingual)
-- `NVIDIA_CHAT_MODEL` — cambiar modelo de razonamiento (default: `deepseek-ai/deepseek-v4-flash`)
+- `NVIDIA_CHAT_MODEL` — cambiar modelo de razonamiento (default: `nvidia/nemotron-3.5-lightning-30b-a3b`)
+- `FISH_AUDIO_API_KEY`, `DEEPGRAM_API_KEY`, `CARTESIA_API_KEY`, `FAL_KEY` — solo si usas esos motores TTS
 
 **Ninguna de estas keys debe exponerse al frontend.** Todas viven solo en el backend.
 

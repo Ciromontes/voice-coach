@@ -6,7 +6,8 @@ import ProviderSelector from './ProviderSelector';
 import TTSSelector from './TTSSelector';
 import SessionTimer from './SessionTimer';
 import Subtitles from './Subtitles';
-import type { ProviderId, SubtitleEntry } from '@/types/session';
+import SessionFeedback from './SessionFeedback';
+import type { LanguageReview, ProviderId, SubtitleEntry, TTSEngineId } from '@/types/session';
 import type { ChatMessage } from '@/lib/providers/types';
 
 interface Props {
@@ -16,7 +17,7 @@ interface Props {
 }
 
 type SessionState = 'idle' | 'connecting' | 'active' | 'ended';
-type TTSProvider = 'nvidia' | 'elevenlabs' | 'gemini';
+type FeedbackStatus = 'idle' | 'loading' | 'ready' | 'empty' | 'error';
 
 export default function VoiceSession({ password, provider, onProviderChange }: Props) {
   const [state, setState] = useState<SessionState>('idle');
@@ -25,69 +26,83 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
   const [pastedText, setPastedText] = useState('');
   const [startedAt, setStartedAt] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [ttsProvider, setTtsProvider] = useState<TTSProvider>('nvidia');
+  const [ttsProvider, setTtsProvider] = useState<TTSEngineId>('cascade');
+  const [feedbackStatus, setFeedbackStatus] = useState<FeedbackStatus>('idle');
+  const [feedback, setFeedback] = useState<LanguageReview | null>(null);
+  const [feedbackError, setFeedbackError] = useState<string | null>(null);
 
   const sessionTokenRef = useRef<string | null>(null);
   const messagesRef = useRef<ChatMessage[]>([]);
   const audioCaptureRef = useRef<AudioCapture | null>(null);
   const audioElementRef = useRef<HTMLAudioElement | null>(null);
+  const startedAtRef = useRef<number | null>(null);
+  const ttsProviderRef = useRef<TTSEngineId>(ttsProvider);
+  const passwordRef = useRef(password);
+  const feedbackGenRef = useRef(0);
 
-  const startSession = useCallback(async () => {
-    setState('connecting');
-    setError(null);
-    try {
-      const res = await fetch('/api/session', {
+  ttsProviderRef.current = ttsProvider;
+  passwordRef.current = password;
+
+  const elapsedMs = () => {
+    const start = startedAtRef.current;
+    return start ? Date.now() - start : 0;
+  };
+
+  const synthesizeCoachAudio = useCallback(async (text: string): Promise<Blob> => {
+    const token = sessionTokenRef.current;
+    if (!token) {
+      throw new Error('Sesión no disponible para TTS');
+    }
+
+    const engine = ttsProviderRef.current;
+    if (engine === 'gemini') {
+      throw new Error('Gemini TTS no está implementado todavía');
+    }
+
+    if (engine === 'cascade') {
+      const speakRes = await fetch('/api/cascade', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password, provider }),
+        body: JSON.stringify({
+          sessionToken: token,
+          step: 'speak',
+          text,
+          ttsProvider: 'elevenlabs',
+        }),
       });
-
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error ?? `session_failed_${res.status}`);
+      if (!speakRes.ok) {
+        throw new Error(`TTS falló (${speakRes.status})`);
       }
-
-      const session = await res.json();
-
-      if (session.mode === 'realtime') {
-        // TODO: abrir conexión WebRTC a OpenAI usando session.clientSecret,
-        // registrar handlers para response.audio.delta / audio_transcript.delta,
-        // conectar getUserMedia() al peer connection.
-        throw new Error('Modo realtime no implementado todavía');
-      } else {
-        // Modo cascada: guardar token y configurar captura de audio
-        sessionTokenRef.current = session.sessionToken;
-        messagesRef.current = [];
-
-        // Inicializar captura de audio
-        // VAD desactivado temporalmente - grabación manual para testing
-        const capture = new AudioCapture({
-          autoDetectSilence: false,
-          silenceThreshold: 3000, // aumentado a 3 segundos
-          volumeThreshold: 15, // menos sensible
-        });
-
-        capture.onStateChange = (recState) => {
-          setRecordingState(recState);
-        };
-
-        capture.onAudioReady = async (blob, mimeType) => {
-          await handleAudioBlob(blob, mimeType);
-        };
-
-        await capture.start();
-        audioCaptureRef.current = capture;
-      }
-
-      setStartedAt(Date.now());
-      setState('active');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'unknown_error');
-      setState('idle');
+      return speakRes.blob();
     }
-  }, [password, provider]);
 
-  const handleAudioBlob = async (blob: Blob, mimeType: string) => {
+    const speakRes = await fetch('/api/tts-benchmark', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sessionToken: token,
+        engine,
+        text,
+      }),
+    });
+    if (!speakRes.ok) {
+      const errorText = await speakRes.text();
+      throw new Error(`TTS (${engine}) falló (${speakRes.status}): ${errorText}`);
+    }
+    return speakRes.blob();
+  }, []);
+
+  const playCoachAudio = useCallback(async (audioBlob: Blob) => {
+    const audioUrl = URL.createObjectURL(audioBlob);
+    if (!audioElementRef.current) {
+      audioElementRef.current = new Audio();
+    }
+    audioElementRef.current.src = audioUrl;
+    await audioElementRef.current.play();
+    return audioUrl;
+  }, []);
+
+  const handleAudioBlob = useCallback(async (blob: Blob, mimeType: string) => {
     if (!sessionTokenRef.current) return;
 
     const t0 = performance.now();
@@ -102,7 +117,6 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
         sessionToken: sessionTokenRef.current.substring(0, 20) + '...',
       });
 
-      // Paso 1: Transcribir
       const t1 = performance.now();
       const form = new FormData();
       form.append('sessionToken', sessionTokenRef.current);
@@ -130,8 +144,6 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       console.log(`⏱️ Transcripción: ${((t2 - t1) / 1000).toFixed(2)}s`);
       console.log('[VoiceSession] Texto transcrito:', userText);
 
-      // Agregar subtítulo del usuario con timestamp
-      const userElapsedMs = startedAt ? Date.now() - startedAt : 0;
       setSubtitles((prev) => [
         ...prev,
         {
@@ -139,14 +151,12 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
           speaker: 'user',
           text: userText,
           isFinal: true,
-          timestamp: userElapsedMs,
+          timestamp: elapsedMs(),
         },
       ]);
 
-      // Agregar al historial de mensajes
       messagesRef.current.push({ role: 'user', content: userText });
 
-      // Paso 2: Obtener respuesta del coach
       const t3 = performance.now();
       console.log('[VoiceSession] Solicitando respuesta del coach...');
       const respondRes = await fetch('/api/cascade', {
@@ -168,36 +178,17 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       console.log(`⏱️ Generación respuesta (NVIDIA): ${((t4 - t3) / 1000).toFixed(2)}s`);
       console.log('[VoiceSession] Respuesta del coach:', coachText);
 
-      // Agregar al historial de mensajes
       messagesRef.current.push({ role: 'assistant', content: coachText });
 
-      // Paso 3: Convertir respuesta a audio
       const t5 = performance.now();
-      console.log('[VoiceSession] Generando audio del coach...', { ttsProvider });
-      const speakRes = await fetch('/api/cascade', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          sessionToken: sessionTokenRef.current,
-          step: 'speak',
-          text: coachText,
-          ttsProvider, // nvidia | elevenlabs | gemini
-        }),
-      });
-
-      if (!speakRes.ok) {
-        throw new Error(`TTS falló (${speakRes.status})`);
-      }
-
-      // Descargar audio completo
-      const audioBlob = await speakRes.blob();
+      const engine = ttsProviderRef.current;
+      console.log('[VoiceSession] Generando audio del coach...', { ttsProvider: engine });
+      const audioBlob = await synthesizeCoachAudio(coachText);
       const t6 = performance.now();
-      console.log(`⏱️ Generación TTS (${ttsProvider.toUpperCase()}): ${((t6 - t5) / 1000).toFixed(2)}s`);
+      console.log(`⏱️ Generación TTS (${engine}): ${((t6 - t5) / 1000).toFixed(2)}s`);
       console.log('[VoiceSession] Audio recibido:', audioBlob.size, 'bytes');
 
-      // Crear URL del audio y guardar en subtitle
-      const audioUrl = URL.createObjectURL(audioBlob);
-      const coachElapsedMs = startedAt ? Date.now() - startedAt : 0;
+      const audioUrl = await playCoachAudio(audioBlob);
       setSubtitles((prev) => [
         ...prev,
         {
@@ -205,17 +196,10 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
           speaker: 'coach',
           text: coachText,
           isFinal: true,
-          timestamp: coachElapsedMs,
+          timestamp: elapsedMs(),
           audioUrl,
         },
       ]);
-
-      // Reproducir audio
-      if (!audioElementRef.current) {
-        audioElementRef.current = new Audio();
-      }
-      audioElementRef.current.src = audioUrl;
-      await audioElementRef.current.play();
 
       const t7 = performance.now();
       console.log(`⏱️ TOTAL hasta inicio reproducción: ${((t7 - t1) / 1000).toFixed(2)}s`);
@@ -225,22 +209,119 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       setError(err instanceof Error ? err.message : 'error_procesando_audio');
       setRecordingState('idle');
     }
-  };
+  }, [playCoachAudio, synthesizeCoachAudio]);
+
+  const startSession = useCallback(async () => {
+    setState('connecting');
+    setError(null);
+    try {
+      const res = await fetch('/api/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password, provider }),
+      });
+
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.error ?? `session_failed_${res.status}`);
+      }
+
+      const session = await res.json();
+
+      if (session.mode === 'realtime') {
+        // TODO: abrir conexión WebRTC a OpenAI usando session.clientSecret,
+        // registrar handlers para response.audio.delta / audio_transcript.delta,
+        // conectar getUserMedia() al peer connection.
+        throw new Error('Modo realtime no implementado todavía');
+      } else {
+        sessionTokenRef.current = session.sessionToken;
+        messagesRef.current = [];
+
+        const capture = new AudioCapture({
+          autoDetectSilence: false,
+          silenceThreshold: 3000,
+          volumeThreshold: 15,
+        });
+
+        capture.onStateChange = (recState) => {
+          setRecordingState(recState);
+        };
+
+        capture.onAudioReady = async (blob, mimeType) => {
+          await handleAudioBlob(blob, mimeType);
+        };
+
+        await capture.start();
+        audioCaptureRef.current = capture;
+      }
+
+      const now = Date.now();
+      startedAtRef.current = now;
+      setStartedAt(now);
+      setState('active');
+    } catch (err) {
+      startedAtRef.current = null;
+      setError(err instanceof Error ? err.message : 'unknown_error');
+      setState('idle');
+    }
+  }, [password, provider, handleAudioBlob]);
+
+  const requestFeedback = useCallback((messages: ChatMessage[]) => {
+    const userTurns = messages.filter((message) => message.role === 'user');
+    if (userTurns.length === 0) {
+      setFeedbackStatus('empty');
+      setFeedback(null);
+      setFeedbackError(null);
+      return;
+    }
+
+    const gen = ++feedbackGenRef.current;
+    setFeedbackStatus('loading');
+    setFeedback(null);
+    setFeedbackError(null);
+
+    void fetch('/api/feedback', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        password: passwordRef.current,
+        messages,
+      }),
+    })
+      .then(async (res) => {
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(body.error ?? `feedback_failed_${res.status}`);
+        }
+        return body as { review: LanguageReview };
+      })
+      .then((body) => {
+        if (gen !== feedbackGenRef.current) return;
+        setFeedback(body.review);
+        setFeedbackStatus('ready');
+      })
+      .catch((err) => {
+        if (gen !== feedbackGenRef.current) return;
+        setFeedbackError(err instanceof Error ? err.message : 'feedback_failed');
+        setFeedbackStatus('error');
+      });
+  }, []);
 
   const endSession = useCallback(() => {
-    // Detener captura de audio
     if (audioCaptureRef.current) {
       audioCaptureRef.current.stop();
       audioCaptureRef.current = null;
     }
 
-    // NO borramos los subtítulos - se quedan para poder copiarlos
+    const transcript = messagesRef.current.slice();
     sessionTokenRef.current = null;
     messagesRef.current = [];
     setPastedText('');
+    startedAtRef.current = null;
     setStartedAt(null);
     setState('ended');
-  }, [state]);
+    requestFeedback(transcript);
+  }, [requestFeedback]);
 
   const copyConversation = useCallback(() => {
     const text = subtitles
@@ -256,11 +337,9 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
     try {
       setRecordingState('processing');
 
-      // Agregar el texto como mensaje del usuario
       const userMessage = `[Texto para analizar]: ${pastedText}`;
       messagesRef.current.push({ role: 'user', content: userMessage });
 
-      const textElapsedMs = startedAt ? Date.now() - startedAt : 0;
       setSubtitles((prev) => [
         ...prev,
         {
@@ -268,11 +347,10 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
           speaker: 'user',
           text: `[Envié texto para analizar]`,
           isFinal: true,
-          timestamp: textElapsedMs,
+          timestamp: elapsedMs(),
         },
       ]);
 
-      // Obtener respuesta del coach
       const respondRes = await fetch('/api/cascade', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -288,25 +366,11 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       }
 
       const { text: coachText } = await respondRes.json();
-
       messagesRef.current.push({ role: 'assistant', content: coachText });
 
-      // Convertir respuesta a audio
-      const speakRes = await fetch('/api/cascade', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          sessionToken: sessionTokenRef.current,
-          step: 'speak',
-          text: coachText,
-        }),
-      });
-
-      if (speakRes.ok) {
-        const audioBlob = await speakRes.blob();
-        const audioUrl = URL.createObjectURL(audioBlob);
-        const textCoachElapsedMs = startedAt ? Date.now() - startedAt : 0;
-
+      try {
+        const audioBlob = await synthesizeCoachAudio(coachText);
+        const audioUrl = await playCoachAudio(audioBlob);
         setSubtitles((prev) => [
           ...prev,
           {
@@ -314,16 +378,22 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
             speaker: 'coach',
             text: coachText,
             isFinal: true,
-            timestamp: textCoachElapsedMs,
+            timestamp: elapsedMs(),
             audioUrl,
           },
         ]);
-
-        if (!audioElementRef.current) {
-          audioElementRef.current = new Audio();
-        }
-        audioElementRef.current.src = audioUrl;
-        await audioElementRef.current.play();
+      } catch (ttsErr) {
+        console.error('[VoiceSession] TTS del texto pegado falló:', ttsErr);
+        setSubtitles((prev) => [
+          ...prev,
+          {
+            id: `coach-${Date.now()}`,
+            speaker: 'coach',
+            text: coachText,
+            isFinal: true,
+            timestamp: elapsedMs(),
+          },
+        ]);
       }
 
       setPastedText('');
@@ -333,9 +403,8 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       setError(err instanceof Error ? err.message : 'error_enviando_texto');
       setRecordingState('idle');
     }
-  }, [pastedText]);
+  }, [pastedText, playCoachAudio, synthesizeCoachAudio]);
 
-  // Cleanup al desmontar
   useEffect(() => {
     return () => {
       if (audioCaptureRef.current) {
@@ -343,6 +412,16 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       }
     };
   }, []);
+
+  const resetToIdle = () => {
+    feedbackGenRef.current += 1;
+    setFeedback(null);
+    setFeedbackError(null);
+    setFeedbackStatus('idle');
+    setSubtitles([]);
+    setError(null);
+    setState('idle');
+  };
 
   return (
     <div>
@@ -358,7 +437,6 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
 
       {state === 'active' && startedAt !== null && (
         <div style={{ display: 'flex', flexDirection: 'column', height: '80vh', maxWidth: '800px', margin: '0 auto' }}>
-          {/* Header con timer y estado */}
           <div style={{ padding: '1rem', borderBottom: '1px solid #ddd', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <SessionTimer maxMinutes={5} startedAt={startedAt} onExpire={endSession} />
             <div style={{ fontSize: '0.9rem', color: '#666' }}>
@@ -371,12 +449,10 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
             </button>
           </div>
 
-          {/* Área de conversación (scroll) */}
           <div style={{ flex: 1, overflowY: 'auto', padding: '1rem' }}>
             <Subtitles entries={subtitles} />
           </div>
 
-          {/* Área de texto opcional (colapsable) */}
           {pastedText.length > 0 || recordingState === 'idle' ? (
             <div style={{ padding: '0.5rem 1rem', background: '#f9f9f9', borderTop: '1px solid #ddd' }}>
               <details>
@@ -402,7 +478,6 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
             </div>
           ) : null}
 
-          {/* Botón de micrófono fijo en la parte inferior */}
           <div style={{ padding: '1.5rem', textAlign: 'center', borderTop: '2px solid #ddd', background: '#fff' }}>
             {recordingState === 'idle' && (
               <button
@@ -476,7 +551,9 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
             </>
           )}
 
-          <button onClick={() => { setSubtitles([]); setState('idle'); }}>
+          <SessionFeedback status={feedbackStatus} review={feedback} error={feedbackError} />
+
+          <button onClick={resetToIdle} style={{ marginTop: '1rem' }}>
             Nueva sesión
           </button>
         </>
