@@ -49,7 +49,7 @@ export const nvidiaCascadeProvider: CascadeProvider = {
       },
       body: JSON.stringify({
         audio_url: upload_url,
-        language_code: 'es',
+        language_detection: true,
       }),
     });
 
