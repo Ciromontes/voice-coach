@@ -38,7 +38,7 @@ Revisado tras la auditoría técnica del 2026-11-07 (resumen de decisiones en el
 | **P0** | Quitar "Fluidez (OpenAI)" de la UI | Pendiente → 0A |
 | **P0** | Corregir el bug del estado `processing` (turnos solapados) | Pendiente → 0A |
 | **P0** | Confirmar qué TTS usa realmente la UI | ✅ **Verificado:** cada opción suena el motor que dice; solo el valor por defecto es ElevenLabs. Tabla en [estadoActual.md](./estadoActual.md#incoherencias-código--documentación) (hallazgo 13) |
-| **P1** | Decidir el idioma que se practica (#2) | Pendiente (bloquea 1A) |
+| **P1** | Decidir el idioma que se practica (#2) | ✅ **Resuelto (ajustado 2026-11-07):** inglés por defecto, español si el usuario lo pide; el nivel aplica igual |
 | **P1** | Validar Magpie como **hipótesis** (H9), sin eliminarlo | Pendiente → 0B |
 | **P1** | Dividir la Fase 1 en 1A / 1B | ✅ Hecho en este documento |
 | **P2** | Todo lo demás (límites de entrada, timeouts, documentación, restos…) | Según 0A/0C, **sin** tocar proveedores |
@@ -153,9 +153,19 @@ Solo si pasa su compuerta (no se crean antes)
 
 ### 1.4 Reglas por nivel (borrador; se calibra con `eval-coach`)
 
-> **Idioma:** se asume *inglés como idioma que se practica y español como apoyo en pantalla* — **pendiente de
-> confirmar (decisión #2)**. El audio de Sophia es siempre en el idioma que se practica; el español aparece
-> solo como texto (traducción/ayudas). La mezcla de idiomas en el audio queda fuera del plan.
+> **Idiomas (decisión #2, resuelta y ajustada 2026-11-07):** idiomas soportados: **inglés y español**.
+> El **inglés es el idioma principal de aprendizaje y el valor por defecto**; si el usuario pide conversar
+> en español, Sophia puede hacerlo. **El nivel A1–B2 regula la complejidad en ambos idiomas.**
+> El audio de cada turno va en **un solo idioma**; la mezcla de idiomas dentro de una frase hablada queda
+> fuera del plan. Las ayudas de "Hablar con apoyo" se muestran en el idioma de la conversación (*qué decir*)
+> y **debajo de cada una, su traducción al otro idioma** (*qué significa*; en inglés → español, que es el
+> caso principal). Lo mismo con el vocabulario: `word = significado`.
+>
+> Implicaciones técnicas (a cerrar en 1A/1B): el idioma de la conversación debe ser un **dato explícito**
+> (ajuste de sesión o idioma declarado por el modelo para ese turno) que elige la **voz**; no se debe depender
+> de la heurística `detectLanguage` para decidirlo. El idioma del **ASR** se mantiene con detección
+> automática. Mecanismo para pasar a español (selector vs. petición hablada) y qué traducción se muestra cuando
+> la conversación es en español: decisión de 1A.
 
 | Nivel | Palabras habladas por turno | Estilo |
 |---|---|---|
@@ -258,7 +268,7 @@ sin límite; el sondeo termina por tiempo; la UI no ofrece opciones que fallan; 
 
 ### Fase 1A — Cerebro adaptativo (2–3 días) · *costo $0, sin cambiar el formato de la respuesta*
 
-**Bloqueada por las decisiones #1 y #2.**
+**Bloqueada solo por la decisión #1** (TTS por defecto, que sale de 0B). El idioma (#2) ya está resuelto.
 
 - [ ] **Extraer `useRecorder` y `useVoiceSession`** (solo lógica, sin estilos) **antes** de añadir funciones:
       el componente de ~570 líneas no puede seguir creciendo.
@@ -368,7 +378,7 @@ completa una sesión sin instrucciones.
 
 OpenAI Realtime / Gemini Live (voz-a-voz) · Magpie (si H9 falla) · saludo pregrabado por nivel ·
 `/api/translate` para frases del usuario · VAD manos libres · pronunciación real · PWA ·
-practicar español como idioma meta · `APP_USERS` y contadores sin contenido ·
+programa de aprendizaje de español como idioma meta (niveles propios) · `APP_USERS` y contadores sin contenido ·
 capa `lib/pipeline/*` con varios proveedores (solo si H4/H5/H7 lo justifican).
 
 ## 3. Diseño del frontend: qué herramienta usar
@@ -393,7 +403,7 @@ capa `lib/pipeline/*` con varios proveedores (solo si H4/H5/H7 lo justifican).
 | # | Decisión | Opciones | Antes de |
 |---|---|---|---|
 | 1 | **TTS por defecto** | Se decide con datos en 0B (latencia, calidad, estabilidad). **No se elimina ningún motor.** *(Magpie solo entra si pasa H9.)* | 1A |
-| 2 | **Idioma que se practica** ⚠️ *bloquea 1A* | **Inglés como idioma meta, español como apoyo en pantalla** (recomendado) · inglés y español | 1A |
+| 2 | **Idioma que se practica** | ✅ **Resuelta (ajustada 2026-11-07): idiomas soportados inglés y español; inglés por defecto; Sophia habla español si el usuario lo pide; el nivel aplica igual.** Mecanismo exacto en 1A | — |
 | 3 | Nivel recordado en el dispositivo | `localStorage` (recomendado) · preguntar siempre | 1A |
 | 4 | Etiquetas por usuario | No (hoy) | Backlog |
 | 5 | Términos de datos del nivel gratuito de Gemini | Aceptar / Gemini solo para pruebas | 2B |
@@ -416,7 +426,7 @@ capa `lib/pipeline/*` con varios proveedores (solo si H4/H5/H7 lo justifican).
 | El formato estructurado alarga la respuesta (sin streaming) | PoC de H3: una llamada vs. dos en paralelo vs. bajo demanda; criterio ≤ +1 s |
 | Dos llamadas en paralelo agotan el límite gratuito de NVIDIA | Medir tasa de peticiones en el PoC; si se excede, plan C |
 | `max_tokens` estricto + posible razonamiento interno (`<think>`) | H10 en 0A; filtrar `<think>`; margen en el tope |
-| Idioma meta sin decidir ⇒ prompts, voz y traducción sobre supuestos distintos | Decisión #2 bloquea 1A |
+| Idioma ambiguo ⇒ prompts, voz y traducción sobre supuestos distintos | ✅ Resuelto (#2): inglés por defecto, español si se pide. El idioma de la conversación es un dato explícito que fija prompt, voz y `eval-coach` (evaluar ambos idiomas) |
 | Voz equivocada con frases cortas/acentos (heurística) | El idioma sale de la configuración de la sesión |
 | Autoplay bloqueado en iOS | Desbloquear el audio dentro del toque; probar en iPhone |
 | Medir en móvil sin consola | `Server-Timing` + `?debug=1` |
@@ -446,7 +456,7 @@ flowchart LR
   F4A --> F4
 ```
 
-**Siguiente paso concreto:** cerrar las decisiones **#2** (idioma) y **#12**, y empezar la **Fase 0A** en una rama propia.
+**Siguiente paso concreto:** cerrar la decisión **#12** (fuerza bruta) y empezar la **Fase 0A** en una rama propia.
 
 ---
 
@@ -458,7 +468,7 @@ Auditoría de solo lectura hecha con Antigravity (Opus 5.5). Veredicto sobre cad
 |---|---|---|---|
 | C1 | Magpie choca con la decisión 7 y su endpoint nunca se validó | ✅ Verificado; ⚠️ **parcial**: no se elimina del plan, se **valida (H9, ≤ 1 h)** y, si falla, va a backlog | 0B, H9, #1 |
 | C2 | "Las ayudas no retrasan el audio" es falso sin streaming | ✅ **Aceptado**; se reformula (objetivo ≤ +1 s, medido) y se compara 1 llamada vs. 2 vs. bajo demanda | 0.7, 1.2, 1B |
-| C3 | Idioma meta sin decidir y contradicciones (mezcla vs. audio monolingüe) | ✅ **Aceptado**; bloquea 1A; A1 deja de mezclar idiomas en el audio | 1.4, #2 |
+| C3 | Idioma sin decidir y contradicciones (mezcla vs. audio monolingüe) | ✅ **Aceptado y resuelto** (#2, ajustado 2026-11-07): inglés por defecto, español si el usuario lo pide; audio de un solo idioma por turno; el nivel aplica en ambos | 1.4, #2 |
 | C4 | Estado `processing` se pierde; turnos pueden solaparse | ✅ **Verificado en código** (`audio-capture.ts`, `handleRecordingStop`); P0 | 0A |
 | C5 | Clave real en `.claude/settings.local.json` | ✅ Verificado. **Ignorado en Git** ya hecho; **rotación pospuesta por el usuario** (#11) | #11 |
 | — | Sondeo `while(true)` y sin `maxDuration` | ✅ Aceptado | 0A |

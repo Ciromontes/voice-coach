@@ -147,4 +147,8 @@ voice-coach/
 ## Ya respondido (no volver a preguntar)
 
 ¿Login? No, contraseña compartida · ¿Base de datos? No · ¿Memoria entre sesiones? No ·
-¿Un solo proveedor? No, intercambiables detrás de interfaces · ¿Hosting? Vercel, sin servidor 24/7.
+¿Un solo proveedor? No, intercambiables detrás de interfaces · ¿Hosting? Vercel, sin servidor 24/7 ·
+¿Idioma? **Inglés y español soportados.** El inglés es el idioma principal de aprendizaje y el valor por
+defecto; Sophia puede conversar en español si el usuario lo pide. El nivel A1–B2 regula la complejidad en
+ambos idiomas; el audio de cada turno va en un solo idioma. *Decisión tomada; el código ya es bilingüe
+("responde en el idioma del usuario") y la Fase 1A la formaliza con un idioma explícito por sesión/turno.*
