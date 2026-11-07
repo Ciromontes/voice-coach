@@ -13,10 +13,13 @@ interface SessionTokenPayload {
   exp: number; // epoch ms
 }
 
+/** Extra lifetime so in-flight cascade/TTS calls aren't racing the 5-minute UI cutoff. */
+const SESSION_TOKEN_GRACE_MS = 45_000;
+
 export function signSessionToken(provider: 'openai-cascade' | 'nvidia-cascade', maxMinutes: number): string {
   const payload: SessionTokenPayload = {
     provider,
-    exp: Date.now() + maxMinutes * 60_000,
+    exp: Date.now() + maxMinutes * 60_000 + SESSION_TOKEN_GRACE_MS,
   };
   const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
   const signature = createHmac('sha256', config.auth.sessionSecret()).update(body).digest('base64url');

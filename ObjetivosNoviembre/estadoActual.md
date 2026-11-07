@@ -1,0 +1,131 @@
+# Estado actual de Voice Coach (corte: noviembre 2026)
+
+> Resumen **verificado contra el código** (no solo contra `CLAUDE.md`).
+> Donde el código y la documentación se contradicen, aquí manda el código y se marca con ⚠️.
+
+## 1. Qué es hoy la aplicación
+
+Un coach de conversación por voz (Sophia) para practicar inglés/español.
+Uso privado (~4 personas), sesiones de 5 minutos, sin cuentas, sin base de datos,
+sin memoria entre sesiones. Next.js 15 (App Router) en Vercel; el "backend" son
+Route Handlers serverless. Ninguna API key llega al navegador.
+
+## 2. Cómo funciona una sesión
+
+```mermaid
+sequenceDiagram
+    participant U as Navegador
+    participant S as /api/session
+    participant C as /api/cascade
+    participant A as AssemblyAI
+    participant N as NVIDIA NIM (LLM)
+    participant T as TTS elegido
+
+    U->>S: password + proveedor
+    S-->>U: token firmado (HMAC, 5 min + 45 s de gracia)
+    Note over U: Usuario toca 🎤, habla, toca ⏹️
+    U->>C: (1) audio webm  [step=transcribe]
+    C->>A: upload → crear transcripción → sondeo cada 250 ms
+    A-->>C: texto
+    C-->>U: texto del usuario
+    U->>C: (2) historial completo [step=respond]
+    C->>N: chat/completions (sin streaming, sin límite de tokens)
+    N-->>C: respuesta completa
+    C-->>U: texto del coach
+    U->>C: (3) texto [step=speak]  (o /api/tts-benchmark)
+    C->>T: síntesis completa
+    T-->>U: audio completo → recién entonces se reproduce
+```
+
+Tres llamadas HTTP **en serie**; cada una espera a que la anterior termine
+por completo. No hay streaming en ningún punto.
+
+Al terminar (temporizador o botón) se llama a `/api/feedback`, que pide al mismo
+modelo NVIDIA un JSON con fortalezas / mejoras / cierre. Nada se guarda en servidor.
+
+## 3. Piezas y responsabilidades
+
+| Área | Archivo(s) | Qué hace |
+|---|---|---|
+| Auth | [app/api/session/route.ts](../app/api/session/route.ts), [lib/session-token.ts](../lib/session-token.ts) | Password compartida → token HMAC que fija proveedor y expiración |
+| Orquestación | [app/api/cascade/route.ts](../app/api/cascade/route.ts) | Despacha `transcribe` / `respond` / `speak` |
+| LLM + ASR | [lib/providers/nvidia-cascade.ts](../lib/providers/nvidia-cascade.ts) | AssemblyAI + NVIDIA `nemotron-3.5-lightning-30b-a3b` |
+| TTS por defecto | [lib/providers/nvidia-tts.ts](../lib/providers/nvidia-tts.ts) y fallback ElevenLabs | Magpie (NVIDIA) / ElevenLabs |
+| TTS alternativos | [lib/tts/](../lib/tts), [app/api/tts-benchmark/route.ts](../app/api/tts-benchmark/route.ts) | Fish Audio, Deepgram Aura-2, Cartesia, Kokoro (fal.ai) |
+| Prompts | [lib/config.ts](../lib/config.ts) | `COACH_SYSTEM_PROMPT` y `SESSION_REVIEW_PROMPT` (únicos, sin nivel) |
+| Revisión final | [lib/session-review.ts](../lib/session-review.ts), [app/api/feedback/route.ts](../app/api/feedback/route.ts) | JSON de feedback (temperature 0.3, 1600 tokens) |
+| Audio cliente | [lib/audio-capture.ts](../lib/audio-capture.ts) | `MediaRecorder`; VAD existe pero está **desactivado** (toque para hablar / toque para parar) |
+| UI | [components/VoiceSession.tsx](../components/VoiceSession.tsx) (orquestador, ~570 líneas) y componentes menores | Todo el flujo vive en este archivo |
+| Proveedores OpenAI | [lib/providers/openai-*.ts](../lib/providers) | Andamiaje sin probar; realtime lanza error |
+
+## 4. Funcionalidades que ya existen
+
+- Conversación por turnos (voz → texto → respuesta → voz) con subtítulos en vivo.
+- Pegar un texto ("Enviar texto para analizar") para que Sophia pregunte sobre él.
+- Selector de motor de voz (5 opciones activas + Gemini "Próximamente").
+- Corrección amable dentro de la conversación (instruida por prompt).
+- Resumen de idioma al terminar; copiar la conversación al portapapeles.
+- Cronómetro de 5 min; el backend expira el token.
+- Logs de tiempos en consola del navegador (`⏱️` por etapa) — **base para medir latencia**.
+
+## 5. Hallazgos (lo que hoy frena el objetivo)
+
+### Latencia (la queja principal)
+1. **ASR con subida + sondeo**: AssemblyAI se usa en modo "archivo pregrabado"
+   (upload → crear → poll). Es probablemente la etapa más lenta. *Hipótesis: sin medir.*
+2. **LLM sin límite de longitud**: no hay `max_tokens` ni regla de brevedad por turno;
+   respuestas largas multiplican el tiempo de LLM **y** de TTS.
+3. **Sin streaming**: el TTS espera el texto completo; el audio llega completo antes
+   de reproducirse.
+4. **Tres viajes en serie** navegador→Vercel (más posibles arranques en frío).
+5. **Sin `maxDuration` ni región fijada** en ningún Route Handler (verificado):
+   una transcripción lenta puede chocar con el límite por defecto de la función.
+6. La línea base real **no está medida**: hay que sacarla de los logs `⏱️` antes de decidir.
+
+### Pedagogía
+7. **No hay niveles.** Un único prompt para todos; "2–3 oraciones" solo se pide al
+   analizar texto pegado.
+8. El prompt está en español y manda "responde en el idioma del usuario": un A1 puede
+   recibir respuestas largas y complejas.
+9. El feedback final no conoce el nivel ni extrae vocabulario nuevo.
+
+### Seguridad / robustez
+10. `/api/cascade` acepta `messages` del cliente **sin validar roles ni tamaño**
+    (un cliente podría inyectar mensajes `system`).
+11. Rate limit es un *placeholder* que siempre devuelve `true`.
+12. Cuotas gratuitas compartidas entre 4 usuarios (ElevenLabs 10k caracteres/mes se
+    agota rápido); no hay cadena de respaldo automática entre motores.
+
+### Incoherencias código ↔ documentación
+13. ⚠️ **TTS "Cascada" → ElevenLabs.** `CLAUDE.md` dice ElevenLabs; `ROADMAP2.md` prioriza
+    Magpie (gratis); el provider usa Magpie por defecto, pero la UI
+    ([VoiceSession.tsx](../components/VoiceSession.tsx), `synthesizeCoachAudio`) envía
+    `ttsProvider: 'elevenlabs'` fijo, así que Magpie no se usa desde la UI.
+14. ⚠️ `.env.example` trae `NVIDIA_CHAT_MODEL=deepseek-ai/deepseek-v4-flash`, modelo dado
+    de baja (error 410, ver commit `7aca324`). Copiarlo rompe el LLM.
+15. ⚠️ `CLAUDE.md` aún marca Iteraciones 2 y 3 como pendientes; el código ya las tiene.
+16. ⚠️ `ProviderSelector` ofrece "Fluidez (OpenAI)", que lanza *"Modo realtime no implementado"*.
+17. Documentos duplicados/mal ubicados: `arquitectura-coach-voz-bilingue.md` es copia de
+    `docs/arquitectura.md`; `types/ProximosPasos.md` es un volcado de chat.
+18. El temporizador de la UI está fijo en 5 (`maxMinutes={5}`) aunque el token usa `SESSION_MAX_MINUTES`.
+
+### Frontend
+19. Estilos *inline* sin sistema de diseño; cuerpo oscuro (`#0b0d10`) con paneles blancos
+    (`#fff`) en la sesión → aspecto inconsistente. Sin revisión móvil documentada.
+20. Lógica de audio, red, estado y UI mezcladas en un solo componente grande.
+21. Los audios del coach existen como `blob:` URL en memoria (`audioUrl`): descargarlos
+    es técnicamente sencillo, pero hoy no hay botón.
+
+## 6. Lo que está bien y se conserva
+
+- Arquitectura serverless sin estado, token firmado, keys solo en servidor.
+- Principio "sin persistencia de conversaciones".
+- Interfaz `CascadeProvider` y carpeta `lib/tts/` ya separan proveedores.
+- El flujo conversacional y las preguntas actuales (el usuario las valora mucho).
+- Proveedores de voz gratuitos (no se cambian por otros de pago).
+
+## 7. Datos que faltan para decidir bien
+
+- Latencia real por etapa (promedio y peor caso) — ver Fase 0 en [PasosObjetivo.md](./PasosObjetivo.md).
+- Qué motor de voz usa realmente cada usuario y si ElevenLabs ya se agotó.
+- Dispositivos de los 4 usuarios (móvil vs. escritorio) y país/región.

@@ -65,13 +65,13 @@ es un resumen operativo para no tener que releerlo entero en cada sesión.
 
 ```
 voice-coach/
-├── CLAUDE.md                    ← este archivo
+├─│   ├── globals.css
+─ CLAUDE.md                    ← este archivo
 ├── docs/
 │   └── arquitectura.md          ← especificación completa (fuente de verdad de diseño)
 ├── app/
 │   ├── layout.tsx
 │   ├── page.tsx                 ← pantalla única: password gate + sesión de práctica
-│   ├── globals.css
 │   └── api/
 │       ├── session/route.ts     ← POST: valida password, abre sesión (realtime o cascada)
 │       ├── cascade/route.ts     ← POST: orquesta un paso de cascada (transcribe/respond/speak)

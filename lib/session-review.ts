@@ -22,16 +22,40 @@ function extractMessageContent(data: {
   return '';
 }
 
-function extractJsonObject(raw: string): unknown {
-  const stripped = raw.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-  const fenced = stripped.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = (fenced?.[1] ?? stripped).trim();
-  const start = candidate.indexOf('{');
-  const end = candidate.lastIndexOf('}');
-  if (start === -1 || end === -1 || end <= start) {
-    throw new Error('El revisor no devolvió JSON válido');
+function tryParseJson(text: string): unknown | null {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
   }
-  return JSON.parse(candidate.slice(start, end + 1));
+}
+
+function stripMarkdownFences(text: string): string {
+  const trimmed = text.trim();
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenced?.[1]) return fenced[1].trim();
+  return trimmed.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+}
+
+export function extractJsonObject(raw: string): unknown {
+  const withoutThink = raw
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/<think>[\s\S]*$/gi, '')
+    .trim();
+
+  const unfenced = stripMarkdownFences(withoutThink);
+  const direct = tryParseJson(unfenced);
+  if (direct !== null) return direct;
+
+  const start = unfenced.indexOf('{');
+  const end = unfenced.lastIndexOf('}');
+  if (start !== -1 && end > start) {
+    const sliced = tryParseJson(unfenced.slice(start, end + 1));
+    if (sliced !== null) return sliced;
+  }
+
+  console.error('[session-review] El revisor no devolvió JSON válido. Texto crudo:', raw);
+  throw new Error('El revisor no devolvió JSON válido');
 }
 
 function asStringArray(value: unknown, max: number): string[] {
