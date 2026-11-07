@@ -41,6 +41,18 @@ sesiones de ~5 min, sin cuentas, sin base de datos, sin memoria entre sesiones.
 Cuentas/login/OAuth/JWT de usuario · suscripciones o pagos · base de datos de contenido
 conversacional · memoria entre sesiones · servidores tradicionales siempre encendidos.
 
+## La app funciona hoy y la usan personas reales — guardarraíles
+
+No romper lo que funciona. Hasta que `ObjetivosNoviembre/PasosObjetivo.md` lo habilite **por escrito**:
+
+- No eliminar, desactivar ni ocultar motores de voz que funcionan (Fish Audio, Deepgram, Cartesia, Kokoro,
+  ElevenLabs) ni el selector de motores. No cambiar el motor de voz por defecto antes de medir.
+- No eliminar Magpie (`nvidia-tts.ts`): es una hipótesis **sin validar**, no un código roto.
+- No crear `lib/pipeline/`, registro de proveedores, respaldo automático, *circuit breaker*, `/api/turn`
+  ni streaming: aún no se sabe dónde está el cuello de botella.
+- No leer ni commitear `.claude/settings.local.json` (contiene una clave y una contraseña; está en `.gitignore`).
+- Trabajar en una rama por fase y dejar un punto de retorno (etiqueta de Git) antes de empezar.
+
 ## Stack y flujo actuales (verificado en código)
 
 Por turno, el navegador hace **tres llamadas en serie** y reproduce el audio al final:
@@ -66,15 +78,27 @@ Otras piezas:
 
 ## Desviaciones y deudas conocidas (detalle en `estadoActual.md`)
 
-- `NVIDIA_TTS` (Magpie) existe en `lib/providers/nvidia-tts.ts` y es el valor por defecto del
-  provider, pero **la UI no lo usa** (envía `elevenlabs`).
-- `/api/cascade` y `/api/feedback` aceptan `messages` del cliente sin validar roles ni tamaño
-  (incluido `system`); `/api/tts-benchmark` no limita la longitud del texto.
+- **Turnos solapables (bug real):** `AudioCapture.handleRecordingStop` pone `idle` sin esperar a que
+  terminen ASR, LLM y TTS, así que el 🎤 reaparece durante la espera y se puede grabar otro turno. El
+  historial también puede quedar desincronizado si un paso falla.
+- **TTS:** cada opción del selector suena el motor que dice. La opción por defecto "Cascada NVIDIA +
+  ElevenLabs" envía ElevenLabs (cuota gratuita de 10k caracteres/mes). Magpie (`nvidia-tts.ts`) es el valor
+  por defecto del *provider* pero **no es alcanzable desde la UI** y su endpoint **no está validado**.
+- El sondeo de AssemblyAI es `while (true)` sin timeout y ningún handler define `maxDuration`.
+- "Fluidez (OpenAI)" sigue seleccionable: sin `OPENAI_API_KEY` da 500 y con ella el frontend lanza error.
+- Sin rate limit real y con contraseña única; los errores devuelven al cliente el texto crudo del proveedor.
+- `/api/cascade` acepta `messages` del cliente sin validar roles ni tamaño (incluido `system`);
+  `/api/feedback` los acepta pero `session-review.ts` descarta `system`; `speak` y `/api/tts-benchmark`
+  no limitan la longitud del texto.
 - `process.env` se lee fuera de `lib/config.ts` en `nvidia-cascade.ts` (`ELEVENLABS_API_KEY`) y
   `nvidia-tts.ts` (`NVIDIA_TTS_ENDPOINT`), contra la convención.
 - Rate limit en `/api/session` es un *placeholder* (siempre permite).
 - `SessionTimer` recibe `maxMinutes={5}` fijo, ignorando `SESSION_MAX_MINUTES`.
-- `.env.example` sugiere `NVIDIA_CHAT_MODEL=deepseek-ai/deepseek-v4-flash`, modelo dado de baja (410).
+- `.env.example` sugiere `NVIDIA_CHAT_MODEL=deepseek-ai/deepseek-v4-flash`, modelo dado de baja (410),
+  y marca ElevenLabs como "solo fallback" mientras es el motor por defecto de la UI.
+- `README.md` y `docs/SETUP.md` están desfasados (DeepSeek, `npm`, "JWT", funciones "pendientes").
+- `.claude/settings.local.json` contiene una clave de AssemblyAI y la contraseña de la app en texto plano:
+  nunca se commiteó y ya está ignorado; **la rotación está pospuesta por decisión del usuario**.
 
 ## Estructura real del proyecto
 

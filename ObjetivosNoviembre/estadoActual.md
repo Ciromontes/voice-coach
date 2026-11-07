@@ -1,6 +1,11 @@
 # Estado actual de Voice Coach (corte: noviembre 2026)
 
-> Resumen **verificado leyendo el código** (commit `be3e5d9`, etiqueta `punto-estable-2026-11-06`).
+> Resumen **verificado leyendo el código** (commit `59f4af4`, etiqueta `punto-docs-listos-2026-11-06`) y
+> **auditado el 2026-11-07**: los hallazgos 24 a 40 vienen de esa auditoría y se comprobaron en el código.
+>
+> **Principio al leer este documento: la app funciona hoy y la usan personas reales.** Aquí se separan
+> los **problemas reales** (algo falla o engaña al usuario) de las **mejoras posibles** (arquitectura
+> ideal). Que algo "no esté validado" no significa que esté roto.
 > Donde el código y la documentación se contradicen, aquí manda el código y se marca con ⚠️.
 >
 > **Cómo leer las etiquetas:** 🟢 *Verificado* = comprobado en el código · 🟡 *Hipótesis* = causa probable
@@ -57,7 +62,7 @@ modelo NVIDIA un JSON con fortalezas / mejoras / cierre. Nada se guarda en servi
 | Auth | [app/api/session/route.ts](../app/api/session/route.ts), [lib/session-token.ts](../lib/session-token.ts) | Password compartida → token HMAC que fija proveedor y expiración |
 | Orquestación | [app/api/cascade/route.ts](../app/api/cascade/route.ts) | Despacha `transcribe` / `respond` / `speak` |
 | LLM + ASR | [lib/providers/nvidia-cascade.ts](../lib/providers/nvidia-cascade.ts) | AssemblyAI + NVIDIA `nemotron-3.5-lightning-30b-a3b` |
-| TTS por defecto | [lib/providers/nvidia-tts.ts](../lib/providers/nvidia-tts.ts) y fallback ElevenLabs | Magpie (NVIDIA) / ElevenLabs |
+| TTS (modo "Cascada") | [lib/providers/nvidia-tts.ts](../lib/providers/nvidia-tts.ts) y ElevenLabs | La opción **"Cascada NVIDIA + ElevenLabs"** envía ElevenLabs (así se llama en pantalla). Magpie (NVIDIA) es el valor por defecto *del provider*, pero **no es alcanzable desde la UI** y su endpoint **no está validado** |
 | TTS alternativos | [lib/tts/](../lib/tts), [app/api/tts-benchmark/route.ts](../app/api/tts-benchmark/route.ts) | Fish Audio, Deepgram Aura-2, Cartesia, Kokoro (fal.ai) |
 | Prompts | [lib/config.ts](../lib/config.ts) | `COACH_SYSTEM_PROMPT` y `SESSION_REVIEW_PROMPT` (únicos, sin nivel) |
 | Revisión final | [lib/session-review.ts](../lib/session-review.ts), [app/api/feedback/route.ts](../app/api/feedback/route.ts) | JSON de feedback (temperature 0.3, 1600 tokens) |
@@ -114,17 +119,31 @@ modelo NVIDIA un JSON con fortalezas / mejoras / cierre. Nada se guarda en servi
 
 ### Seguridad / robustez
 10. 🟢 `/api/cascade` acepta `messages` del cliente **sin validar roles ni tamaño**
-    (un cliente podría inyectar mensajes `system`). `/api/feedback` **acepta explícitamente**
-    el rol `system` y no limita el tamaño; `/api/tts-benchmark` no limita la longitud del texto.
+    (un cliente podría inyectar mensajes `system`): ese es el riesgo real de inyección.
+    *Corregido tras la auditoría:* `/api/feedback` acepta el rol `system` en la ruta, pero
+    `session-review.ts` lo **descarta** antes de llamar al modelo; lo que preocupa ahí es que se
+    autentica con la contraseña, sin caducidad ni tope de tamaño (equivale a un proxy LLM libre).
+    `/api/tts-benchmark` y `/api/cascade` `speak` no limitan la longitud del texto.
 11. Rate limit es un *placeholder* que siempre devuelve `true`.
 12. Cuotas gratuitas compartidas entre 4 usuarios (ElevenLabs 10k caracteres/mes se
     agota rápido); no hay cadena de respaldo automática entre motores.
 
 ### Incoherencias código ↔ documentación
-13. ⚠️ **TTS "Cascada" → ElevenLabs.** `CLAUDE.md` dice ElevenLabs; `ROADMAP2.md` prioriza
-    Magpie (gratis); el provider usa Magpie por defecto, pero la UI
-    ([VoiceSession.tsx](../components/VoiceSession.tsx), `synthesizeCoachAudio`) envía
-    `ttsProvider: 'elevenlabs'` fijo, así que Magpie no se usa desde la UI.
+13. ⚠️ **Qué TTS usa realmente la UI** (verificado en
+    [VoiceSession.tsx](../components/VoiceSession.tsx), `synthesizeCoachAudio`, y en
+    [types/session.ts](../types/session.ts)):
+
+    | Opción en pantalla | Ruta real | Motor que suena |
+    |---|---|---|
+    | Cascada NVIDIA + ElevenLabs (**valor por defecto**) | `/api/cascade` `speak` con `ttsProvider: 'elevenlabs'` fijo | ElevenLabs |
+    | Fish Audio · Deepgram Aura-2 · Cartesia Sonic · Kokoro/fal.ai | `/api/tts-benchmark` con el `engine` elegido | El que se eligió |
+    | Gemini | Deshabilitado (no seleccionable) | — |
+
+    **No hay contaminación de mediciones:** elegir Fish, Deepgram, Cartesia o Kokoro suena realmente ese
+    motor. Lo "forzado" es solo la opción por defecto, y su nombre ya dice ElevenLabs. Lo que sí es cierto:
+    (a) ese valor por defecto gasta la cuota gratuita más escasa (ver 28) y (b) **Magpie no es alcanzable
+    desde la UI** y es una hipótesis sin validar (ver 24). Si Magpie fallara, `nvidia-cascade.ts` saltaría
+    **en silencio** a ElevenLabs.
 14. ⚠️ `.env.example` trae `NVIDIA_CHAT_MODEL=deepseek-ai/deepseek-v4-flash`, modelo dado
     de baja (error 410, ver commit `7aca324`). Copiarlo rompe el LLM.
 15. ✅ *Resuelto:* `CLAUDE.md` estaba desactualizado (iteraciones 2–3 "pendientes", árbol de carpetas
@@ -139,8 +158,55 @@ modelo NVIDIA un JSON con fortalezas / mejoras / cierre. Nada se guarda en servi
 22. 🟢 `process.env` se lee fuera de `lib/config.ts` en `nvidia-cascade.ts` (`ELEVENLABS_API_KEY`) y
     `nvidia-tts.ts` (`NVIDIA_TTS_ENDPOINT`), contra la convención del proyecto.
 23. 🟡 `detectLanguage` (en `lib/language-detector.ts`) decide la voz con una heurística de palabras
-    comunes. Con A1 en modo mixto (frases cortas ES/EN) puede equivocarse de voz: a vigilar al
-    introducir mezcla de idiomas y traducciones.
+    comunes. Sin el flag `u`, `\b` falla con palabras acentuadas ("qué", "está", "cómo") y "a" figura
+    en ambas listas. Con frases cortas o mixtas puede elegir mal la voz.
+
+### Hallazgos de la auditoría del 2026-11-07
+*(Clasificados: **R** = problema real que afecta hoy a usuarios o a la seguridad · **H** = hipótesis o
+mejora que no está rota.)*
+
+24. **H** 🟢 **Magpie sin validar.** `nvidia-tts.ts` llama a `/v1/audio/speech` con el comentario "a confirmar
+    la URL exacta". Se sabe que **no está validado**; **no se sabe que esté roto**.
+25. **R** 🟢 **Turnos que se pueden solapar (el más importante).** `audio-capture.ts` (`handleRecordingStop`)
+    pone `processing`, llama a `onAudioReady` **sin esperar** y enseguida pone `idle`; `VoiceSession.tsx`
+    copia ese estado, así que el 🎤 reaparece mientras siguen ASR, LLM y TTS y se puede grabar otro turno.
+    Dos turnos simultáneos escriben en `messagesRef`. Además **falsea la percepción de latencia**: si
+    Sophia tarda 8 s pero el micrófono parece listo a los 1 s, la app parece rota.
+26. **R** 🟢 **Historial desincronizado al fallar:** el mensaje del usuario entra en `messagesRef` antes de
+    `respond`; si `respond` falla, el siguiente turno manda dos `user` seguidos. Si falla el TTS en un
+    turno de voz, la respuesta queda en el historial pero no en pantalla.
+27. **R** 🟢 **Sondeo de AssemblyAI sin límite:** `while (true)` sin timeout ni cancelación (`nvidia-cascade.ts`).
+28. **R** 🟢 **ElevenLabs es el valor por defecto de la UI** (`useState<TTSEngineId>('cascade')`); trunca a
+    2000 caracteres por llamada, así que ~5 llamadas agotan los 10 000 del mes.
+29. **R** 🟢 **"Fluidez (OpenAI)":** `session/route.ts` llama a `createRealtimeSession()` **sin try/catch**:
+    sin `OPENAI_API_KEY` devuelve 500 sin manejar; con la clave crea una sesión de pago y luego el frontend
+    lanza "no implementado". Su descripción promete ~$0.03–0.05/min, contra el objetivo de coste ≈ 0.
+30. **R** 🟢 **Fuerza bruta:** sin rate limit real y con contraseña única, cualquiera con la URL puede probar
+    contraseñas. Los errores devuelven al cliente el texto crudo de los proveedores.
+31. **H** 🟢 **`<think>`:** `respond` no filtra bloques `<think>`, pero `session-review.ts` sí (señal de que ya
+    se vieron). Importa **cuando se ponga `max_tokens`**: con un modelo que razona puede dar respuestas
+    vacías o cortadas, o mandar `<think>` al TTS.
+32. **H** 🟢 **`Content-Type: audio/mpeg` fijo** en `cascade/route.ts`, aunque el motor devuelva WAV
+    (importa para nombrar archivos en una futura descarga).
+33. **H** 🟢 **Las URLs `blob:` del audio nunca se liberan** (`revokeObjectURL`).
+34. **H** 🟡 **Autoplay en iOS:** `play()` ocurre segundos después del toque y el elemento `Audio` se crea
+    fuera del gesto; podría bloquearse. Sin probar en un iPhone.
+35. **H** 🟢 **Los logs `⏱️` solo existen en la consola del navegador:** medir en el móvil exige depuración remota.
+36. **R** 🟢 **Documentación desfasada:** `docs/SETUP.md` sigue anclado en la iteración 1 (DeepSeek, sondeo
+    de 1 s, `npm`, "frontend pendiente"); `README.md` dice `npm install`, "JWT" y funciones "pendientes";
+    `CLAUDE.md` pide `ELEVENLABS_API_KEY` y `.env.example` la marca "solo fallback".
+37. **H** 🟢 **Restos sin uso:** `test-backend.js`, `app/test/page.tsx`; alias no documentado `FISH_API_KEY`;
+    `arquitectura-coach-voz-bilingue.md` es **idéntico byte a byte** a `docs/arquitectura.md`.
+38. **H** 🟢 **`npm run lint` no funciona:** no hay ESLint instalado.
+39. **R** 🟢 **Secretos en un archivo local:** `.claude/settings.local.json` contiene una clave de AssemblyAI
+    y la contraseña de la app dentro de comandos `curl` guardados. **Nunca se commiteó** y ya está en
+    `.gitignore` (2026-11-07). La rotación está **pospuesta por decisión del usuario**
+    (decisión #11 en [PasosObjetivo.md](./PasosObjetivo.md)).
+40. **H** 🟡 **Tensión en el nivel A1:** con 8–12 palabras no caben a la vez reconocimiento, corrección
+    implícita y pregunta (el plan lo sube a 10–15).
+
+**Lo que la auditoría NO encontró roto:** los motores de voz alternativos (Fish, Deepgram, Cartesia,
+Kokoro) y ElevenLabs funcionan y se enrutan correctamente. **No se tocan** hasta tener mediciones.
 
 ### Frontend
 19. Estilos *inline* sin sistema de diseño; cuerpo oscuro (`#0b0d10`) con paneles blancos

@@ -121,9 +121,12 @@ Después: escucha la pregunta → ve ejemplos → construye su propia respuesta 
 - Aumenta la cantidad de habla y reduce la frustración.
 - Distingue a Voice Coach de un simple chatbot de voz.
 - Mantiene el objetivo: practicar conversación real.
-- **Costo casi nulo:** las ayudas se generan **en la misma respuesta del coach**
-  (sin una llamada extra al modelo) y no retrasan el audio, porque Sophia empieza a
-  hablar antes de que terminen de escribirse las ayudas.
+- **Costo bajo, con una salvedad honesta sobre la rapidez.** Las ayudas las genera el mismo
+  modelo gratuito, pero **sin streaming sí pueden añadir algo de espera** al audio. El objetivo
+  es que ese aumento sea mínimo (**≤ 1 s**, medido) y se compara entre varias formas de
+  generarlas (una respuesta con secciones, dos llamadas en paralelo, o pedirlas bajo demanda
+  mientras suena el audio). Que no añadan **nada** de espera solo será posible si más adelante
+  se adopta streaming (opcional).
 
 ## Traducción en todo
 
@@ -141,6 +144,11 @@ Qué cambia por nivel es solo **si la traducción aparece abierta o plegada**
 (A1: abierta; A2 a B2: un toque para verla; el usuario puede cambiar el valor
 por defecto). Las traducciones se muestran en pantalla y **no se leen en voz alta**;
 el audio de Sophia es solo en el idioma que se practica.
+
+> **Idioma meta (pendiente de confirmar):** se asume que se practica **inglés** y que el
+> español es el idioma de apoyo en pantalla. Por eso el audio de un A1 **no mezcla idiomas**:
+> es inglés sencillo, y el español aparece como traducción escrita. Practicar español como
+> idioma meta queda en el backlog.
 
 ## Descarga al finalizar la sesión
 
@@ -173,8 +181,8 @@ no descarga, todo desaparece (coherente con "sin persistencia").
 ## Cómo será Sophia como maestra
 
 - **Breve.** Una idea y **una sola pregunta** por turno. Nunca párrafos.
-- **Adaptada.** El nivel decide largo de frase, vocabulario, ritmo y cuánto español
-  se mezcla (más ayuda en A1, casi nada en B2).
+- **Adaptada.** El nivel decide largo de frase, vocabulario, ritmo y cuánta ayuda en
+  español se muestra en pantalla (más en A1, casi nada en B2). El audio va en el idioma que se practica.
 - **Corrige sin examinar.** Corrección implícita ("Yes, Jehovah **listens to** your
   prayer. Why is that encouraging?") y, solo cuando conviene, una explicación corta.
 - **Persuasiva y cálida.** Reconoce el esfuerzo concreto ("buena forma de usar
@@ -195,12 +203,14 @@ son largas. La meta es:
 | | Hoy (percepción) | Meta |
 |---|---|---|
 | Desde que dejas de hablar hasta oír a Sophia | largo (a medir) | **≈ 3–4 s** en A1/A2, **≈ 4–5 s** en B1/B2 |
-| Respuesta del coach | variable, a veces larga | A1 ≈ 8–12 palabras · A2 ≈ 15–20 · B1 ≈ 25–35 · B2 ≈ 35–50 |
+| Respuesta del coach | variable, a veces larga | A1 ≈ 10–15 palabras · A2 ≈ 15–25 · B1 ≈ 25–35 · B2 ≈ 35–50 |
 
-Cómo: respuestas más cortas, un transcriptor más ágil, un modelo de lenguaje con
-respuesta por *streaming* y voz que empieza con la primera frase. **Sin bajar la
-calidad pedagógica**: primero medimos, luego cambiamos una pieza a la vez y
-comparamos con las mismas frases de prueba.
+Cómo: primero **estabilizar** la app (que no se solapen turnos ni se agote la voz), luego
+**medir**, y después respuestas más cortas, un transcriptor más ágil de una sola petición y,
+solo si hace falta, *streaming*. **Sin bajar la calidad pedagógica**: cambiamos una pieza a
+la vez y comparamos con las mismas frases de prueba.
+
+> Las metas de tiempo son **objetivos**, no promesas: la línea base real todavía no está medida.
 
 ## Aspecto y sensaciones (diseño)
 
@@ -238,8 +248,9 @@ comparamos con las mismas frases de prueba.
 - En los niveles gratuitos de la API, los datos enviados pueden usarse por Google para
   mejorar sus productos (verificar términos vigentes). Para práctica de idiomas entre
   amigos es aceptable, pero es una decisión consciente que anotamos.
-- Uso previsto: **un proveedor más** (LLM rápido; posible transcripción por audio) dentro
-  de una cadena con respaldo, **nunca el único**.
+- Uso previsto: **un candidato más** (LLM rápido; posible transcripción por audio), evaluado con
+  un benchmark en scripts. Si gana con claridad, se adopta cambiando la configuración; no se
+  construye una capa de proveedores intercambiables hasta que haga falta de verdad.
 
 ## Qué significa "terminado"
 
@@ -250,5 +261,8 @@ comparamos con las mismas frases de prueba.
       y sin añadir latencia perceptible al audio de Sophia.
 - [ ] `session.zip` descargable con audios, `session.md`, `vocabulary.md` y `summary.md`.
 - [ ] Interfaz agradable en celular, sin errores visibles.
-- [ ] Si un proveedor gratuito falla o se agota, la sesión continúa con otro.
+- [ ] Si falla o se agota el **motor de voz**, la sesión continúa con otro (respaldo solo para voz;
+      para ASR y modelo, un error se muestra con un mensaje claro y reintento).
+- [ ] Nunca se solapan dos turnos: el micrófono se bloquea hasta que Sophia termina de hablar.
+- [ ] Ninguna clave ni contraseña queda en archivos que puedan subirse a Git.
 - [ ] Costo mensual sigue en ~$0.

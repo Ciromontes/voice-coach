@@ -2,425 +2,505 @@
 
 Complementa [estadoActual.md](./estadoActual.md) (dónde estamos) y
 [ObjetivosYVision.md](./ObjetivosYVision.md) (a dónde vamos).
-**Este documento es un plan: no se ha cambiado código todavía.**
+**Este documento es un plan: todavía no se ha cambiado código.**
+Revisado tras la auditoría técnica del 2026-11-07 (resumen de decisiones en el [Anexo A](#anexo-a--registro-de-la-auditoría-2026-11-07)).
 
 ## 0. Conclusiones que guían el plan
 
-1. **Medir antes de optimizar.** Ya hay logs `⏱️`; la línea base manda sobre las suposiciones.
-2. **Lo pedagógico va primero** (niveles, brevedad, corrección implícita): cuesta $0, es de bajo
-   riesgo y además **reduce la latencia** (menos tokens y menos audio).
+1. **Medir antes de optimizar**, pero con el sistema **estable**: un turno que se solapa o un TTS que
+   agota su cuota falsean cualquier medición. Primero se corrige lo roto (Fase 0A), luego se mide (0B).
+2. **Lo pedagógico va primero** (niveles, brevedad, corrección implícita): cuesta $0 y probablemente
+   *reduce* la latencia (menos tokens y menos audio) — hipótesis H2, a confirmar con medición.
 3. **La latencia es un problema de arquitectura**, no de un solo proveedor: serie de 3 llamadas,
    sin streaming, ASR por sondeo. Cambiar de modelo sin cambiar el flujo apenas ayuda.
-4. **Gemini entra como un proveedor más**, tras un benchmark, dentro de una cadena con respaldo.
+4. **Gemini entra como candidato**, evaluado con un benchmark en scripts, no con una refactorización.
 5. **Cada mejora respeta las decisiones fijas**: sin BD, sin cuentas, sin persistir
    conversaciones, keys solo en servidor, proveedores de voz gratuitos.
-6. **Un cambio a la vez**, con criterio de aceptación medible y reversible (flags por variable de entorno).
-7. **"Hablar con apoyo" es de alta prioridad y entra en la Fase 1**, no después. Para no pagar una
-   llamada extra ni retrasar el audio, el modelo devuelve **en una sola respuesta** varias secciones
-   con etiquetas: lo que Sophia **dice** (va al TTS), su **traducción**, las **ayudas** y su traducción,
-   y el **vocabulario**. Solo la sección hablada se sintetiza; el resto es solo texto en pantalla.
-8. **Todo se traduce al español en todos los niveles.** Lo que cambia por nivel es el valor por
-   defecto (abierto/plegado), no la disponibilidad. Esto reemplaza la idea inicial de un
-   `/api/translate` en la ruta crítica: la traducción de Sophia sale en la misma respuesta.
+6. **Un cambio a la vez**, con criterio de aceptación medible y reversible.
+7. **"Hablar con apoyo" y la traducción son prioridad alta, pero se entregan en la Fase 1B**, después de
+   los niveles (1A). **Sin streaming sí añaden algo de latencia**; el objetivo es que sea mínima y se mide
+   (ver 1B). La eliminación total depende del streaming (2C), que es condicional.
+8. **Todo se traduce al español, en todos los niveles.** Lo que cambia por nivel es el valor por defecto
+   (abierto/plegado), no la disponibilidad.
+9. **No construir infraestructura sin hipótesis que la justifique.** Si una pieza no tiene compuerta de
+   validación en 1.0, no entra al plan cercano (ver Anexo B).
+10. **La app funciona hoy y la usan personas reales: no romper lo que funciona.** Se distingue entre
+    **problemas reales** (algo falla, engaña al usuario o expone seguridad) y **arquitectura idealizada**
+    (mejoras técnicamente correctas que aún no hacen falta). Lo primero se corrige ya; lo segundo espera a
+    que una medición lo justifique. "No está validado" **no** significa "está roto".
+
+### 0.1 Prioridades de la auditoría
+
+| Prioridad | Qué | Estado |
+|---|---|---|
+| **P0** | Añadir `.claude/settings.local.json` a `.gitignore` | ✅ Hecho (2026-11-07) |
+| **P0** | Rotar la clave de AssemblyAI (y `APP_PASSWORD`) | ⏸️ **Pospuesto por decisión del usuario** (#11); riesgo aceptado, no está en Git |
+| **P0** | Quitar "Fluidez (OpenAI)" de la UI | Pendiente → 0A |
+| **P0** | Corregir el bug del estado `processing` (turnos solapados) | Pendiente → 0A |
+| **P0** | Confirmar qué TTS usa realmente la UI | ✅ **Verificado:** cada opción suena el motor que dice; solo el valor por defecto es ElevenLabs. Tabla en [estadoActual.md](./estadoActual.md#incoherencias-código--documentación) (hallazgo 13) |
+| **P1** | Decidir el idioma que se practica (#2) | Pendiente (bloquea 1A) |
+| **P1** | Validar Magpie como **hipótesis** (H9), sin eliminarlo | Pendiente → 0B |
+| **P1** | Dividir la Fase 1 en 1A / 1B | ✅ Hecho en este documento |
+| **P2** | Todo lo demás (límites de entrada, timeouts, documentación, restos…) | Según 0A/0C, **sin** tocar proveedores |
+
+### 0.2 Guardarraíles (para quien programe: persona o agente)
+
+Hasta que una compuerta del plan lo habilite **por escrito**, **no** hacer lo siguiente:
+
+- ❌ Eliminar, desactivar u ocultar **motores de voz que funcionan** (Fish Audio, Deepgram, Cartesia,
+  Kokoro, ElevenLabs) ni el selector de motores. Primero se mide latencia, calidad y estabilidad de cada uno.
+- ❌ Eliminar Magpie: se **valida** (H9); si falla, pasa a backlog documentado.
+- ❌ Crear `lib/pipeline/`, registro de proveedores, respaldo automático, *circuit breaker*, `/api/turn`
+  o streaming. Aún no se sabe dónde está el cuello de botella; ese es el propósito de la Fase 0B.
+- ❌ Cambiar el valor por defecto del motor de voz antes de tener la medición.
+- ❌ Tocar claves o contraseñas, o leer/commitear `.claude/settings.local.json`.
+
+Lo que **sí** se puede hacer desde ya está en la Fase 0A y es deliberadamente pequeño y reversible.
 
 ## 1. Arquitectura propuesta (hipótesis por validar)
 
 > **Estado: propuesta, no decisión.** Nada de esta sección existe en el código ni está validado.
-> Es la mejor apuesta *actual*; cada pieza tiene una compuerta de validación (1.0) y se descarta
-> o se cambia si la medición dice otra cosa. Lo vigente está en [CLAUDE.md](../CLAUDE.md).
+> Cada pieza tiene una compuerta (1.0) y se descarta o cambia si la medición dice otra cosa.
+> Lo vigente está en [CLAUDE.md](../CLAUDE.md).
 
 ### 1.0 Hipótesis y cómo se validan
 
 | # | Hipótesis (no verificada) | Cómo se valida | Si falla |
 |---|---|---|---|
-| H1 | La mayor parte de la latencia está en ASR y en respuestas largas, no solo en el LLM | Línea base de 10 turnos (Fase 0) | Reordenar prioridades de la Fase 2 |
-| H2 | Respuestas cortas por nivel recortan latencia notable sin perder calidad | Fase 1 + re-medición (2A) | Atacar ASR/TTS primero |
-| H3 | `nemotron-3.5-lightning` sigue bien un formato con etiquetas (`say`/`say_es`/`support`) | **Prueba de concepto en Fase 0** con 20 turnos en 4 niveles | JSON estricto, o 2 llamadas (habla / ayudas) |
-| H4 | Gemini (u otro) mejora latencia o calidad frente a NVIDIA | Benchmark 2B con las mismas entradas | Se mantiene NVIDIA |
-| H5 | Otro ASR mejora tiempo y precisión con acento hispanohablante | Benchmark 2B | Se mantiene AssemblyAI |
-| H6 | El streaming por frases compensa su complejidad | Compuerta tras 2A/2B: solo si no se cumple la meta | Se omite 2C |
-| H7 | Cadenas con respaldo por etapa son necesarias con 4 usuarios | Observar fallos/cuotas reales en uso | Solo respaldo en TTS |
+| H1 | La mayor parte de la latencia está en ASR y en respuestas largas, no solo en el LLM | Línea base de 10 turnos con el **prompt actual** (0B) | Reordenar la Fase 2 |
+| H2 | Respuestas cortas por nivel recortan latencia notable sin perder calidad | Re-medición tras 1A | Atacar ASR/TTS primero |
+| H3 | El modelo sigue bien un formato estructurado (habla + traducción + ayudas) y no arruina la latencia | PoC al inicio de 1B: 20 turnos, **una llamada vs. dos llamadas en paralelo**, midiendo tiempo al primer audio | Elegir la variante que cumpla; si ninguna, apoyo bajo demanda |
+| H4 | Gemini (u otro LLM) mejora latencia o calidad frente a NVIDIA | Script `bench-llm` con las mismas entradas (2B) | Se mantiene NVIDIA |
+| H5 | Otro ASR de **una sola petición** (sin subir y sondear) mejora tiempo y precisión con acento hispano | Prueba en **2A**; script `bench-asr` en 2B | Se mantiene AssemblyAI con timeout |
+| H6 | El streaming compensa su complejidad | Compuerta tras 2A/2B: solo si no se cumple la meta | Se omite 2C |
+| H7 | Hace falta respaldo automático entre proveedores | Observar fallos/cuotas reales | Solo respaldo en TTS, sin estado |
 | H8 | El ZIP en navegador es viable en móviles con ~5 audios | Prueba en iOS y Android en Fase 3 | Descargas sueltas |
+| H9 | **Magpie (NVIDIA TTS) hospedado funciona vía REST con nuestra clave** | Prueba de ≤ 1 h en 0B (una petición real) | Magpie pasa a backlog y se elimina el fallback silencioso |
+| H10 | `nemotron-3.5-lightning` no emite razonamiento (`<think>`) que rompa el tope de tokens | Comprobar en 0A con 10 respuestas | Filtrar `<think>` y subir el tope |
 
 ### 1.1 Principios
 
-- **Una interfaz por etapa**, no un "proveedor cascada" monolítico: `ASR`, `LLM`, `TTS`.
-  Hoy `CascadeProvider` junta las tres y `lib/tts/` va aparte.
-- **Cadena con respaldo por etapa**: lista ordenada de motores + *timeout* + reintento + salto
-  al siguiente (con un *circuit breaker* simple en memoria; sin BD).
-- **El servidor es la fuente de verdad**: nivel, modo y límites viajan **firmados en el token**;
-  el cliente no puede inyectar prompts ni roles.
-- **Un solo endpoint de turno con streaming** (`/api/turn`) en lugar de tres viajes.
-- **Prompts como código versionado**, generados por `nivel × modo`, con pruebas.
-- **UI separada de la lógica**: hooks para sesión y audio, componentes puros para presentación.
+- **Una interfaz por etapa** (ASR / LLM / TTS) **solo cuando haya un segundo proveedor real**. Hasta
+  entonces se mantiene `CascadeProvider`.
+- **Sin estado en memoria entre peticiones**: en serverless cada instancia tiene su propia memoria y la
+  pierde en cada arranque en frío. Por eso **no hay circuit breaker ni rate limit "en memoria"**.
+  Un respaldo es *por petición*: probar el principal con timeout y, si falla, el siguiente.
+- **El servidor es la fuente de verdad**: el prompt se construye en el servidor a partir de `level`,
+  `mode` y `supportOn` recibidos en cada petición y **validados contra listas cerradas**
+  (4 niveles, 2 modos). No se firman en el token (no hay nada que proteger: son opciones del propio usuario).
+  El historial sí viene del cliente, así que se **filtra**: solo `user`/`assistant`, con límites de tamaño y de turnos.
+- **Prompts como código versionado**, generados por `nivel × modo`, con evaluación.
+- **UI separada de la lógica** desde el principio de la Fase 1A: hooks para grabación y sesión.
 
-### 1.2 Flujo propuesto de un turno (depende de H3 y H6)
+### 1.2 Flujo de un turno hoy y variantes propuestas
+
+Hoy (verificado): `transcribe → respond → speak`, tres llamadas en serie, sin streaming.
+
+Variantes para 1B (se elige con el PoC de H3; **no hay streaming en Fase 1**):
 
 ```mermaid
-sequenceDiagram
-    participant U as Navegador
-    participant T as /api/turn (stream NDJSON)
-    participant A as ASR (cadena)
-    participant L as LLM (cadena, streaming)
-    participant V as TTS (cadena)
-
-    U->>T: audio + token (nivel, modo, historial recortado)
-    T->>A: transcribir
-    A-->>T: texto
-    T-->>U: evento {transcript}
-    T->>L: prompt(nivel, modo) + historial, stream
-    L-->>T: tokens...
-    T-->>U: eventos {text_delta}
-    Note over T: al completar cada frase → TTS
-    T->>V: frase 1
-    V-->>T: audio 1
-    T-->>U: evento {audio, seq:1}  ← el usuario ya oye a Sophia
-    T->>V: frase 2 ...
-    T-->>U: eventos {audio, seq:n} y {done}
-    U-->>T: (opcional, aparte) /api/translate · /api/vocab
+flowchart LR
+  subgraph A[Variante A: una llamada con secciones]
+    A1[LLM genera habla + traducción + ayudas] --> A2[TTS solo de 'habla']
+  end
+  subgraph B[Variante B: dos llamadas en paralelo]
+    B1[LLM 1: solo habla] --> B2[TTS]
+    B1 -. mismo historial .-> B3[LLM 2: traducción + ayudas]
+  end
 ```
 
-**Formato de la respuesta del LLM (una sola llamada, con orden pensado para la latencia):**
-la sección que se habla va **primero**, para que el TTS arranque mientras el modelo sigue escribiendo
-traducción y ayudas, que no están en la ruta crítica del audio.
+- **A** cuesta una sola petición, pero el TTS espera a que termine toda la respuesta (más tokens ⇒ más espera).
+- **B** protege la latencia del audio (el audio solo depende de la llamada corta), pero **duplica las
+  peticiones** al LLM: hay que comprobar los límites del plan gratuito de NVIDIA.
+- **Plan C si ninguna cumple:** el apoyo y la traducción se piden **bajo demanda** (botón) mientras suena
+  el audio del turno.
+
+Reglas comunes: al TTS **solo** llega el texto hablado; nunca etiquetas ni traducciones. En el historial
+que se reenvía al modelo entra solo la parte hablada. Si el modelo rompe el formato, se muestra el texto
+sin traducción y un botón "Traducir" que usa `/api/translate` (endpoint pequeño que nace en 1B).
+
+*(Streaming por frases y `/api/turn`: ver 2C, condicional. Alternativa más simple que se evaluará primero:
+streaming de texto y que el cliente pida el TTS frase por frase, sin audio en base64.)*
+
+### 1.3 Estructura de código propuesta (se construye por fases)
+
+Regla de oro: **no crear una capa hasta que una fase la necesite**.
 
 ```
-<say>      texto que Sophia dice (idioma meta)  →  TTS                     </say>
-<say_es>   traducción al español                →  solo pantalla           </say_es>
-<support>                                          (solo si "Hablar con apoyo" está activo)
-  <idea>     sugerencia 1 (idioma meta)  <es>traducción</es> </idea> ...
-  <vocab>    palabra = significado </vocab> ...
-</support>
+Fase 0A / 1A (necesario)
+  lib/coach/guards.ts      ← filtra roles, longitudes y nº de turnos del cliente
+  lib/coach/levels.ts      ← A1..B2: palabras, estilo, max_tokens
+  lib/coach/modes.ts       ← 'free' | 'daily-text'
+  lib/coach/prompts.ts     ← buildCoachPrompt(level, mode) · buildReviewPrompt(level)
+  hooks/useRecorder.ts     ← grabación + turno bloqueado (sin estilos)
+  hooks/useVoiceSession.ts ← orquestación del turno + historial consistente
+  scripts/eval-coach.ts    ← evaluación de prompts (ver 1A)
+
+Fase 1B
+  lib/coach/support.ts         ← reglas de "Hablar con apoyo" por nivel
+  lib/coach/response-format.ts ← parser (variante A) con respaldo si el formato falla
+  app/api/translate/route.ts   ← traducción puntual (respaldo y texto pegado)
+
+Fase 3
+  app/api/vocab/route.ts   ← "3 palabras" (con traducción); lo usan el resumen y el botón
+  lib/export/session-zip.ts← session.zip en el navegador
+
+Solo si pasa su compuerta (no se crean antes)
+  lib/pipeline/*           ← interfaces ASR/LLM/TTS + respaldo por petición (H4/H5/H7)
+  app/api/turn/route.ts    ← streaming (H6)
+  hooks/useAudioQueue.ts   ← cola de audio por frases (solo con 2C)
 ```
 
-- El servidor analiza el flujo de forma incremental y emite eventos `say`, `say_es`, `support`.
-- **Tolerancia a fallos:** si el modelo rompe el formato, se usa todo el texto como `say`, se
-  marca `support: null` y se pide la traducción a demanda (`/api/translate`). Nunca se lee en voz alta una etiqueta ni una traducción.
-- El nombre exacto de las etiquetas y si se usa JSON o etiquetas se decide en la Fase 1 con `eval-coach`
-  (las etiquetas se parsean mejor en streaming; JSON es más estricto).
-- `/api/translate` se conserva **solo** para lo que no pasa por esta respuesta: frases del usuario
-  y texto pegado, y el caso de respaldo anterior.
+### 1.4 Reglas por nivel (borrador; se calibra con `eval-coach`)
 
-### 1.3 Estructura de código propuesta (se construye por fases, no de golpe)
+> **Idioma:** se asume *inglés como idioma que se practica y español como apoyo en pantalla* — **pendiente de
+> confirmar (decisión #2)**. El audio de Sophia es siempre en el idioma que se practica; el español aparece
+> solo como texto (traducción/ayudas). La mezcla de idiomas en el audio queda fuera del plan.
 
-Regla de oro: **no crear una capa hasta que una fase la necesite**. En Fase 1 solo hacen falta
-`lib/coach/*`; `pipeline/`, nuevos proveedores y `/api/turn` esperan a su compuerta.
+| Nivel | Palabras habladas por turno | Estilo |
+|---|---|---|
+| A1 | **10–15** | Vocabulario básico; reconocimiento brevísimo ("Good!") + una pregunta concreta ("Why was Hezekiah sad?") |
+| A2 | 15–25 | Preguntas "why/how" simples |
+| B1 | 25–35 | Opinión y explicación |
+| B2 | 35–50 | Debate, matices, retos amables |
 
-```
-lib/
-  coach/
-    levels.ts          ← A1..B2: límites de palabras, mezcla de idioma, vocabulario, estilo
-    support.ts         ← reglas de "Hablar con apoyo" por nivel (nº de ideas, tipo de pista, traducción por defecto)
-    modes.ts           ← 'free' | 'daily-text'
-    prompts.ts         ← buildCoachPrompt(level, mode, supportOn) · buildReviewPrompt(level)
-    response-format.ts ← tipos + parser incremental de <say>/<say_es>/<support>, con respaldo si falla
-    guards.ts          ← sanea mensajes del cliente (solo user/assistant, longitudes, nº de turnos)
-  pipeline/
-    types.ts           ← ASRProvider · LLMProvider · TTSProvider
-    registry.ts        ← cadenas por etapa, leídas de config (orden, timeouts)
-    fallback.ts        ← ejecución con timeout + salto + circuit breaker en memoria
-    timing.ts          ← medición por etapa → logs y cabecera Server-Timing
-  providers/
-    asr/      assemblyai.ts · groq-whisper.ts? · deepgram.ts? · gemini-audio.ts?
-    llm/      nvidia-nim.ts · gemini.ts · openai.ts (ya existe, sin probar)
-    tts/      (se reutiliza lib/tts + magpie + elevenlabs bajo la misma interfaz)
-  config.ts            ← única lectura de env (se mantiene)
-app/api/
-  session/route.ts     ← token incluye { provider, level, mode, exp }
-  turn/route.ts        ← NUEVO: ASR→LLM→TTS en stream
-  translate/route.ts   ← NUEVO (solo frases del usuario, texto pegado y respaldo)
-  vocab/route.ts       ← NUEVO ("3 palabras", con traducción)
-  feedback/route.ts    ← usa nivel
-  cascade/route.ts     ← se conserva hasta que /api/turn sea estable, luego se retira
-hooks/
-  useVoiceSession.ts · useAudioQueue.ts · useRecorder.ts · useSessionExport.ts
-lib/export/
-  session-zip.ts       ← arma session.zip en el navegador (audio/, session.md, vocabulary.md, summary.md)
-components/            ← presentacionales + nuevo sistema de diseño (ver Fase 4)
-scripts/
-  bench-asr.ts · bench-llm.ts · bench-tts.ts · eval-coach.ts
-```
-
-Los `?` son **candidatos** a evaluar en el benchmark, no decisiones.
-
-### 1.4 Reglas por nivel (borrador inicial; se calibra con `eval-coach`)
-
-| Nivel | Palabras por turno | Idioma | Estilo |
-|---|---|---|---|
-| A1 | 8–12 | Mezcla con apoyo en español, vocabulario básico | Una pregunta concreta y cerrada/semi-cerrada ("¿Por qué estaba triste Ezequías?") |
-| A2 | 15–20 | Mayormente inglés, español para aclarar | Preguntas con "why/how" simples |
-| B1 | 25–35 | Inglés; español solo en correcciones | Opinión y explicación |
-| B2 | 35–50 | Inglés | Debate, matices, retos amables |
-
-**"Hablar con apoyo" por nivel** (ver [ObjetivosYVision.md](./ObjetivosYVision.md#hablar-con-apoyo-alta-prioridad)):
+**"Hablar con apoyo"** (ver [ObjetivosYVision.md](./ObjetivosYVision.md#hablar-con-apoyo-alta-prioridad)):
 
 | Nivel | Ayudas | Traducción por defecto | Vocabulario |
 |---|---|---|---|
 | A1 | 2–3 respuestas cortas completas | Abierta | 2–4 palabras clave |
 | A2 | 2–3 ideas/comienzos de frase más abiertos | Plegada | 3–5 palabras útiles |
 | B1 | Solo pistas + 1 pregunta complementaria; **sin** respuestas completas | Plegada | 2–3 expresiones |
-| B2 | **Nada por defecto**; si se activa: solo conceptos clave/vocabulario avanzado | Plegada | 2–3 términos avanzados |
+| B2 | **Nada por defecto**; si se activa: conceptos clave/vocabulario avanzado | Plegada | 2–3 términos avanzados |
 
-Todos los niveles: la traducción **siempre está disponible** con un toque. Las ayudas nunca superan
-~1 línea cada una, no forman párrafos y no resuelven la pregunta entera. El `max_tokens` se calcula
-como presupuesto de la parte hablada **más** traducción y ayudas, pero el límite de palabras
-**habladas** sigue siendo el de la tabla anterior.
+Todos los niveles: la traducción **siempre está disponible** con un toque. Las ayudas ≈ 1 línea cada una,
+sin párrafos ni resolver la pregunta entera. Reglas comunes: **una sola pregunta**, corrección implícita
+(reformular bien la frase), a lo sumo una explicación gramatical corta por turno, tono cálido.
+Los límites van al prompt **y** a `max_tokens` como tope duro (con margen si H10 resulta cierta).
 
-Reglas comunes: **una sola pregunta**, corrección implícita (reformular bien la frase),
-máximo una explicación gramatical corta por turno, tono cálido y motivador.
-Estos números se pasan al prompt **y** a `max_tokens` como tope duro.
+### 1.5 Robustez (diseño sin sobreconstruir)
 
-### 1.5 Robustez (diseño para crecer sin sobreconstruir)
-
-- Límites por sesión en el token y el servidor: nº máximo de turnos, tamaño de audio,
-  longitud de texto pegado y de mensajes, tope de caracteres para TTS.
-- Rate limit real por IP (contador efímero; evaluar la protección de Vercel antes que añadir un servicio).
-- Observabilidad: logs estructurados con `requestId`, etapa, proveedor, ms, éxito.
-- `export const maxDuration` y región cercana a los proveedores en los handlers.
-- Si un día hay más usuarios: etiquetas por usuario (`APP_USERS`) y contadores de uso
-  **sin contenido**, tal como permite `CLAUDE.md`. Fuera del alcance de noviembre.
+- Límites en el servidor: nº de turnos, tamaño de audio, longitud de mensajes, de texto pegado y de
+  texto a sintetizar (`speak`, `tts-benchmark`, `feedback`).
+- `maxDuration` y región cercana a los proveedores en cada handler; **timeout** en el sondeo de ASR.
+- Errores hacia el cliente **sanitizados** (hoy se devuelve el texto crudo del proveedor).
+- Rate limit **no en memoria**: evaluar el firewall de Vercel (reglas por IP) o aceptar el riesgo con una
+  contraseña larga; decisión en 0A.
+- Observabilidad: logs estructurados + cabecera `Server-Timing` y un panel de depuración opcional
+  (`?debug=1`) para poder medir **en el móvil**, donde no hay consola.
+- Etiquetas por usuario (`APP_USERS`) y contadores sin contenido: backlog.
 
 ## 2. Hoja de ruta por fases
 
-> Duraciones orientativas para una persona trabajando a ratos. Cada fase termina en algo desplegable.
+> Duraciones orientativas. Cada fase termina en algo desplegable y con un punto de retorno en Git.
 
-### Fase 0 — Línea base y orden de la casa (1–2 días)
+**Orden:** 0A → 0B → 0C → 1A → 1B → 2A → 2B → 3 → 2C (condicional) → 4 → 5.
+La Fase 3 **no espera** a 2C: las funciones de aprendizaje no deben quedar detrás de una fase opcional.
 
-**Objetivo:** partir de verdad, no de suposiciones.
+### Fase 0A — Estabilidad y seguridad (1–2 días)
 
-- [ ] **Auditoría de documentos (solo lectura)** antes de programar — ver 2.1 al final de esta fase.
-- [ ] **Prueba de concepto de H3**: 20 turnos (4 niveles × 5 entradas) con el modelo actual pidiendo
-      el formato etiquetado; medir % de respuestas bien formadas y palabras habladas por nivel.
-- [ ] Tomar la **línea base**: 10 turnos en cada nivel de uso real (móvil y PC), anotando
-      transcripción / LLM / TTS / total desde los logs `⏱️`. Guardar tabla en `ObjetivosNoviembre/lineaBase.md`.
-- [ ] Corregir incoherencias: `.env.example` (modelo EOL), `README.md` e `iteraciones.md` (dicen
-      DeepSeek/ElevenLabs), borrar o mover `types/ProximosPasos.md` y
-      `arquitectura-coach-voz-bilingue.md` (duplicado). *(Ya hecho: `CLAUDE.md` reescrito como "solo
-      lo de hoy" y avisos de "histórico" en `ROADMAP.md`, `ROADMAP2.md` e `iteraciones.md`.)*
-- [ ] Mover las lecturas de `process.env` fuera de `config.ts` (`ELEVENLABS_API_KEY`,
-      `NVIDIA_TTS_ENDPOINT`) a `lib/config.ts`.
-- [ ] Decidir y arreglar el **TTS "Cascada"** (hallazgo 13): ¿Magpie primero y ElevenLabs de respaldo?
-- [ ] Ocultar/desactivar "Fluidez (OpenAI)" mientras no funcione.
-- [ ] `maxDuration` y región en los handlers; validar `messages` (solo `user`/`assistant`, tamaño/turnos).
-- [ ] Tomar las **decisiones pendientes** (sección 4).
+**Objetivo:** que la app no se rompa, no se agote y no se pueda abusar **antes** de medirla.
 
-**Aceptación:** tabla de línea base creada; resultado de H3 documentado; informe de auditoría sin
-contradicciones abiertas; build/typecheck verdes; ningún cliente puede enviar rol `system`
-(en `/api/cascade` **y** `/api/feedback`) ni textos sin límite (incluido `/api/tts-benchmark`).
+- [ ] **Turnos solapados (C4).** Hoy `AudioCapture.handleRecordingStop` llama a `onAudioReady` sin
+      esperar y pone `idle` enseguida, así que el 🎤 reaparece mientras corren ASR, LLM y TTS.
+      Arreglo: el estado `processing` dura **hasta que el turno completo termina** (incluida la reproducción);
+      un único candado de turno (`turnBusy`) en la lógica de sesión; el micrófono queda inhabilitado
+      y el texto pegado también.
+- [ ] **Historial consistente.** Añadir el mensaje del usuario al historial solo cuando el turno se completa
+      (o revertirlo si `respond` falla); si falla el TTS, el turno queda en pantalla **y** en el historial.
+      Nunca dos mensajes `user` seguidos.
+- [ ] **Sondeo de ASR con tope de tiempo** (hoy `while(true)`) y cancelación; `export const maxDuration`
+      y región en todos los handlers.
+- [ ] **Entradas validadas** (`lib/coach/guards.ts`): `/api/cascade` solo `user`/`assistant`; límites de
+      turnos y de caracteres; `speak`, `tts-benchmark` y `feedback` con tope de texto; tope de tamaño de audio.
+- [ ] **Quitar de la UI "Fluidez (OpenAI)" y el botón Gemini "Próximamente".** `/api/session` deja de
+      llamar a `createRealtimeSession`; el código OpenAI queda como backlog. (Hoy da 500 sin clave o
+      crea una sesión de pago que luego falla.)
+- [ ] **Errores sanitizados** hacia el cliente; mensajes humanos en la UI.
+- [ ] **`<think>` (H10).** Comprobar con 10 respuestas si `nemotron` lo emite; en `respond` filtrar los
+      bloques `<think>` igual que ya hace `session-review.ts`.
+- [ ] **TTS: no cambiar nada todavía.** La UI es coherente (cada opción suena el motor que dice). El valor
+      por defecto sigue siendo ElevenLabs hasta que 0B tenga datos; mientras tanto se **vigila su cuota**
+      (10k caracteres/mes) y se anota el motor usado en cada turno medido.
+- [ ] Mover las lecturas de `process.env` fuera de `config.ts` (`ELEVENLABS_API_KEY`, `NVIDIA_TTS_ENDPOINT`).
+- [ ] **Contraseña / fuerza bruta:** decidir entre reglas del firewall de Vercel y aceptar el riesgo con una
+      `APP_PASSWORD` larga (no un rate limit en memoria).
 
-#### 2.1 Auditoría con Antigravity (solo lectura, antes de programar)
+**Aceptación:** dos toques seguidos no crean dos turnos; un cliente no puede enviar rol `system` ni textos
+sin límite; el sondeo termina por tiempo; la UI no ofrece opciones que fallan; `typecheck` y `build` verdes.
 
-Prompt sugerido:
+### Fase 0B — Línea base y pruebas rápidas (1 día)
 
-```
-Lee, en este orden:
-- CLAUDE.md
-- ObjetivosNoviembre/estadoActual.md
-- ObjetivosNoviembre/ObjetivosYVision.md
-- ObjetivosNoviembre/PasosObjetivo.md
+- [ ] **Línea base de latencia con el prompt actual** (los niveles aún no existen): 10 turnos en PC y
+      10 en móvil real, por etapa (ASR / LLM / TTS / total). Para el móvil, activar `Server-Timing` y
+      `?debug=1`. Guardar en `ObjetivosNoviembre/lineaBase.md`.
+- [ ] **Prueba de Magpie (H9), máximo 1 h:** una petición real al endpoint con la clave. Si no funciona:
+      Magpie pasa a backlog y se elimina el fallback silencioso a ElevenLabs en `nvidia-cascade.ts`.
+- [ ] **Mini-benchmark de TTS** (latencia, calidad percibida y estabilidad): tiempo al primer byte, fallos y
+      una escucha comparada de los motores **ya integrados** (ElevenLabs, Deepgram, Cartesia, Kokoro, Fish;
+      Magpie si pasa H9), con las mismas frases en inglés. **Ningún motor se elimina**; solo se decide cuál es
+      el **valor por defecto** y cuál es la reserva. Si cambia el defecto, es un cambio de una línea y reversible.
+- [ ] Medir cuánto tarda de verdad cada etapa y decidir con H1 qué toca primero en la Fase 2.
 
-No programes y no modifiques archivos. Haz una auditoría completa e identifica:
-- contradicciones entre documentos
-- incoherencias con el código actual (verifícalas leyendo el código)
-- deuda técnica
-- riesgos
-- complejidad innecesaria o arquitectura especulativa sin hipótesis que la justifique
-Entrega un informe ordenado por gravedad, con archivo y línea cuando aplique.
-```
+**Aceptación:** `lineaBase.md` con tablas PC y móvil; TTS por defecto decidido con datos; H9 y H10 resueltas.
 
-Después se corrigen los documentos según el informe y recién entonces se empieza la Fase 1.
+### Fase 0C — Orden de la casa (½ día)
 
-### Fase 1 — Cerebro adaptativo (2–4 días) · *mayor impacto percibido, costo $0*
+- [ ] Corregir lo que contradice al código: `README.md` (npm, "JWT", iteraciones pendientes, DeepSeek),
+      `docs/SETUP.md` (DeepSeek, sondeo de 1 s, npm), `.env.example` (modelo EOL; ElevenLabs "solo fallback"
+      frente a lo que el código hace).
+- [ ] Eliminar `arquitectura-coach-voz-bilingue.md` (copia idéntica de `docs/arquitectura.md`),
+      `types/ProximosPasos.md`, `test-backend.js` y `app/test/` si no se usan.
+- [ ] `iteraciones.md`, `ROADMAP.md` y `ROADMAP2.md` **no se corrigen**: son históricos y ya llevan aviso.
+- [ ] `package.json`: quitar el script `lint` (no hay ESLint) o instalar ESLint.
+- [ ] Quitar el alias no documentado `FISH_API_KEY` o documentarlo.
+- [ ] Actualizar `CLAUDE.md` y `estadoActual.md` con lo resuelto.
 
-- [ ] `lib/coach/levels.ts`, `modes.ts`, `prompts.ts` (prompt en inglés/español según nivel).
-- [ ] El token de sesión incluye `level` y `mode`; `/api/session` los valida.
-- [ ] Selector de nivel y modo en pantalla inicial (provisional, sin rediseño).
-- [ ] `max_tokens` por nivel + instrucción explícita de brevedad y **una sola pregunta**.
-- [ ] Corrección implícita en el prompt; modo `daily-text` con su prompt propio
-      (preguntas sobre el texto, aplicación personal).
+### Fase 1A — Cerebro adaptativo (2–3 días) · *costo $0, sin cambiar el formato de la respuesta*
+
+**Bloqueada por las decisiones #1 y #2.**
+
+- [ ] **Extraer `useRecorder` y `useVoiceSession`** (solo lógica, sin estilos) **antes** de añadir funciones:
+      el componente de ~570 líneas no puede seguir creciendo.
+- [ ] `lib/coach/levels.ts`, `modes.ts`, `prompts.ts`; el servidor valida `level`/`mode` recibidos.
+- [ ] Selector de nivel y de modo (libre / Texto Diario) en la pantalla inicial, provisional; nivel recordado
+      en el dispositivo (decisión #3).
+- [ ] Respuestas cortas: instrucción explícita de brevedad, **una sola pregunta** y `max_tokens` por nivel.
+- [ ] Corrección implícita en el prompt; modo `daily-text` con su prompt propio.
 - [ ] Recorte de historial (últimos N turnos; el texto pegado se conserva como contexto fijo).
+- [ ] **El idioma de la voz viene de la configuración de la sesión**, no de la heurística de
+      `language-detector.ts` (que falla con acentos y frases cortas).
 - [ ] Prompt de feedback consciente del nivel.
-- [ ] **Formato de respuesta estructurado** (`response-format.ts`): `say` / `say_es` / `support`,
-      con parser y respaldo si el modelo rompe el formato. Primera versión sin streaming
-      (se analiza la respuesta completa); en 2C pasa a incremental.
-- [ ] **Traducción de cada turno del coach** en la misma respuesta (`say_es`), para los 4 niveles.
-- [ ] **"Hablar con apoyo"** — alta prioridad:
-  - [ ] Interruptor visible durante la sesión (activar/desactivar en cualquier momento; el cambio aplica
-        desde el **siguiente** turno y se envía en cada petición, no queda guardado en el servidor).
-  - [ ] Generación de ideas + traducción + vocabulario según la tabla por nivel (1.4).
-  - [ ] Panel bajo la pregunta con el texto de ejemplo "Possible answers / Traducción / Vocabulary"
-        (diseño provisional ahora, rediseño en la Fase 4); traducción abierta/plegada según nivel.
-  - [ ] Las ayudas **no se leen en voz alta** ni entran al TTS.
-  - [ ] Las ayudas de turnos anteriores no se reenvían como contexto al modelo (ahorra tokens y evita
-        que el coach "se copie" a sí mismo): solo la parte `say` entra al historial.
-- [ ] `scripts/eval-coach.ts`: ~12 entradas fijas × 4 niveles × apoyo on/off; verifica nº de palabras
-      habladas, una sola pregunta, ausencia de listas largas, idioma esperado, **presencia de traducción**,
-      y para apoyo: nº de ideas por nivel, que en B1/B2 no haya respuestas completas y que no se
-      generen párrafos. Revisión humana de una muestra.
+- [ ] `scripts/eval-coach.ts`: ~12 entradas × 4 niveles. Verifica nº de palabras, una sola pregunta,
+      ausencia de listas, idioma. **Se ejecuta solo al cambiar el prompt** (48 llamadas; ojo con los límites
+      gratuitos de NVIDIA) y con revisión humana de una muestra.
 
-**Aceptación:** A1 responde ≤ 12 palabras con una pregunta en ≥ 90 % de los casos de prueba;
-B2 ≥ 35 palabras con pregunta de opinión; la latencia **no empeora** (probablemente mejora);
-el 100 % de los turnos del coach tiene traducción; con apoyo activo en A1 aparecen 2–3 ideas con
-traducción en ≥ 90 % de los turnos; el audio **no** espera a que terminen traducción y ayudas
-(medido: tiempo al primer audio igual con apoyo on u off, ±0,5 s).
+**Aceptación:** A1 responde 10–15 palabras con una pregunta en ≥ 90 % de las entradas de prueba y B2 ≥ 35
+con pregunta de opinión; la latencia **no empeora** respecto a `lineaBase.md` (y se anota cuánto mejora).
 
-### Fase 2 — Latencia sin perder calidad (1–2 semanas) · *se hace en tres pasos medibles*
+### Fase 1B — Traducción, "Hablar con apoyo" y vocabulario de ayuda (3–5 días)
 
-**2A. Victorias rápidas (1–2 días).** Con la Fase 1 hecha:
-- [ ] Reducir sondeo/overhead de ASR; confirmar `max_tokens`; evitar modos de "razonamiento"
-      del modelo si los hubiera (verificar que `nemotron-3.5-lightning` no emite pensamiento largo).
-- [ ] Mostrar la transcripción propia de inmediato y estados claros de espera.
-- [ ] Re-medir. **Compuerta:** si se cumple la meta, el resto de la fase se puede posponer.
+- [ ] **PoC de H3 (primer día):** 20 turnos (4 niveles × 5) comparando variante A (una llamada) y B (dos en
+      paralelo); medir % de formato correcto, palabras habladas y **tiempo al primer audio**. Elegir variante
+      (o plan C: apoyo bajo demanda).
+- [ ] **Traducción de cada turno del coach**, en los 4 niveles; no se lee en voz alta.
+- [ ] **"Hablar con apoyo":** interruptor visible en sesión (se aplica desde el siguiente turno y viaja como
+      `supportOn` en cada petición); ideas + traducción + vocabulario según 1.4; panel provisional bajo
+      la pregunta; las ayudas **no** entran al TTS ni al historial.
+- [ ] `lib/coach/response-format.ts` (si variante A) con respaldo; `/api/translate` mínimo para el botón
+      "Traducir" cuando el formato falla.
+- [ ] `eval-coach` ampliado: apoyo on/off; nº de ideas por nivel; B1/B2 sin respuestas completas;
+      100 % de turnos con traducción; ninguna etiqueta llega al TTS.
 
-**2B. Capa de proveedores y benchmark (3–4 días).**
-- [ ] Introducir `ASRProvider` / `LLMProvider` / `TTSProvider` y `registry`/`fallback` sin cambiar comportamiento.
-- [ ] Añadir candidatos y **compararlos con el mismo conjunto de audios y frases**
-      (`bench-*.ts`: p50/p95 de latencia, tasa de error, calidad subjetiva anotada):
-  - **LLM:** NVIDIA actual vs. Gemini Flash/Flash-Lite (clave de AI Studio; confirmar límites
-    gratuitos y nombres de modelo vigentes en la consola).
-  - **ASR:** AssemblyAI actual vs. Groq Whisper (tier gratuito) vs. Deepgram (crédito gratuito)
-    vs. Gemini con audio de entrada (podría fusionar ASR+respuesta; probar calidad con
-    acento hispanohablante y mezcla ES/EN).
-  - **TTS:** medir *tiempo al primer byte* de los motores gratuitos ya integrados; ordenar la cadena por eso.
-- [ ] Elegir cadena por etapa (principal + respaldo) y documentar resultados en `ObjetivosNoviembre/benchmark.md`.
+**Aceptación:** con apoyo activo, A1 muestra 2–3 ideas traducidas en ≥ 90 % de los turnos; el tiempo al primer
+audio con apoyo es **≤ 1 s mayor** que en 1A (si no, plan B o C); nada de traducción/ayudas se sintetiza.
 
-**2C. Pipeline en streaming (3–5 días).**
-- [ ] `/api/turn` que entrega eventos NDJSON (`transcript`, `say_delta`, `say_es`, `support`, `audio`, `done`, `error`).
-- [ ] LLM por *streaming*; parser incremental de las secciones; cortar `say` por frases y enviar al TTS
-      **solo** `say`, en paralelo con la generación de traducción y ayudas.
-- [ ] Cliente: `useAudioQueue` reproduce los fragmentos en orden sin huecos molestos;
-      cancelación limpia al terminar la sesión.
-- [ ] Saludo inicial por nivel **pregrabado/en caché** para que el arranque sea instantáneo.
-- [ ] Mantener `/api/cascade` como respaldo detrás de una *feature flag* hasta validar.
+### Fase 2A — Victorias rápidas de latencia (1–2 días)
 
-**Aceptación Fase 2:** p50 hasta primer audio ≤ 4 s (A1/A2) y ≤ 5 s (B1/B2) en Vercel
-con conexión móvil normal; p95 ≤ 8 s; calidad evaluada igual o mejor en `eval-coach`.
+- [ ] Probar un **ASR de una sola petición** (Groq Whisper, Deepgram) frente a AssemblyAI (H5): sin subir
+      y sondear. Es la sospecha número uno de H1.
+- [ ] Transcripción propia visible de inmediato; estados claros de espera (🎤 → "Transcribiendo" →
+      "Sophia piensa" → "Sophia habla").
+- [ ] **Autoplay en iOS:** crear/desbloquear el elemento de audio **dentro del toque** del micrófono; probar
+      en un iPhone y un Android (hoy `play()` ocurre segundos después, con riesgo de bloqueo).
+- [ ] Re-medir. **Compuerta:** si se cumple la meta (≈ 3–5 s al primer audio), se omite 2C.
+
+### Fase 2B — Benchmark en scripts (1–2 días, sin refactorizar producción)
+
+- [ ] `scripts/bench-llm.ts`, `bench-asr.ts`, `bench-tts.ts` con las **mismas entradas**: p50/p95, errores,
+      calidad anotada. LLM: NVIDIA actual vs. Gemini Flash/Flash-Lite (confirmar límites y nombres vigentes
+      en la consola y los términos de datos del nivel gratuito — decisión #5).
+- [ ] Documentar en `ObjetivosNoviembre/benchmark.md`. Si un ganador mejora claramente, se cambia **por
+      configuración** (`lib/config.ts`), sin crear `lib/pipeline/*`.
+- [ ] Respaldo automático: **solo para TTS**, por petición y sin estado (H7).
 
 ### Fase 3 — Funciones de aprendizaje (1 semana)
 
-- [ ] **Traducción en todo** (la de cada turno del coach y las ayudas ya llega desde la Fase 1):
-  - [ ] `/api/translate` para lo restante: frases del usuario (a demanda), texto pegado y respaldo.
-  - [ ] Traducción también en: 3 palabras nuevas, vocabulario, resumen final y comentarios del coach.
-  - [ ] Interruptor global mostrar/ocultar traducción, con valor por defecto por nivel (A1 abierta)
-        y toque individual por turno. La traducción **no se lee en voz alta**.
-- [ ] **Descargas (todo en el navegador, sin persistir):**
-  - [ ] ⬇️ por turno: audio de esa respuesta.
-  - [ ] **"Descargar sesión" → `session.zip`**:
-        `audio/response-01.mp3…`, `session.md` (transcripción, con traducción opcional),
-        `vocabulary.md`, `summary.md` (resumen + 3 palabras + comentarios del coach).
-  - [ ] Los audios se conservan como `Blob` en memoria durante la sesión y se liberan al
-        empezar otra o al cerrar la pestaña (no se envían ni guardan en el servidor).
-  - [ ] Extensión del archivo según el audio real que devuelva el motor de voz (si es WAV, `.wav`);
-        se normaliza a `.mp3` solo si el motor ya lo entrega así.
-  - [ ] Cuidar memoria en móviles: tope de turnos por sesión (~5 min ⇒ pocos audios) y liberar `URL.createObjectURL`.
-  - [ ] Dependencia mínima para ZIP (p. ej. una librería pequeña sin dependencias); decisión #7 resuelta: ZIP.
-- [ ] **"Enséñame 3 palabras":** `/api/vocab` recibe nivel + texto pegado/últimos turnos y devuelve
-      JSON `{word, meaningEs, exampleFromText, exampleUse, exampleUseEs}`; opción de que Sophia las lea en voz alta.
-- [ ] **Feedback final v2:** nivel, fortalezas, 2–3 mejoras con frase original→mejorada, **3 palabras nuevas**,
-      cierre; todo con traducción.
-- [ ] (Opcional) "Mi vocabulario" en `localStorage` con exportar/copiar; sin servidor.
+- [ ] **Traducción en todo:** 3 palabras, vocabulario, resumen final y comentarios del coach; interruptor
+      global mostrar/ocultar con valor por defecto por nivel (A1 abierta) y toque por turno.
+- [ ] **"Enséñame 3 palabras"** unificado: un solo `/api/vocab` que usan el resumen final y el botón en sesión
+      `{word, meaningEs, exampleFromText, exampleUse, exampleUseEs}`. (El vocabulario de las ayudas de 1B es
+      distinto: ayuda a **responder la pregunta del turno**.)
+- [ ] **Feedback final v2:** nivel, fortalezas, 2–3 mejoras con original→mejorada, 3 palabras, cierre; con traducción.
+- [ ] ⬇️ por turno: descargar el audio. El `Content-Type` real del motor se respeta (hoy `/api/cascade`
+      devuelve siempre `audio/mpeg`, aunque el motor entregue WAV) y la extensión sale de ahí.
+- [ ] Liberar las URLs `blob:` (`revokeObjectURL`) al terminar la sesión.
+- [ ] **`session.zip` al final de la fase:** `audio/response-NN.*`, `session.md`, `vocabulary.md`, `summary.md`,
+      generado en el navegador; librería de ZIP mínima; tope de turnos por sesión por memoria en móviles.
+- [ ] (Opcional) historial de vocabulario en `localStorage`.
 
-**Aceptación:** la traducción aparece sin retrasar el audio del coach; `session.zip` se descarga,
-se abre y contiene los 3 `.md` y los audios en orden; las 3 palabras tienen significado, uso y
-traducción coherentes con el nivel; nada de la sesión queda en el servidor.
+**Aceptación:** la traducción no retrasa el audio; `session.zip` se descarga, se abre y contiene los 3 `.md` y
+los audios en orden; las 3 palabras tienen significado, uso y traducción coherentes; nada queda en el servidor.
 
-### Fase 4 — Rediseño del frontend (en paralelo: diseño desde la Fase 1, implementación tras la 3)
+### Fase 2C — Streaming (condicional, 3–5 días)
 
-Ver sección 3 (recomendación de herramientas).
-- [ ] 4A Brief + tokens de diseño + 2–3 variantes de la pantalla principal (paralelo a Fases 1–2).
-- [ ] 4B Implementar sistema de diseño (variables CSS + CSS Modules, sin nuevas dependencias salvo necesidad).
-- [ ] 4C Pantallas: acceso, configuración (nivel/modo/voz), sesión, resumen final.
-      La sesión incluye el **panel "Hablar con apoyo"** (plegable, junto a la pregunta, legible de un
-      vistazo, con el interruptor siempre a mano) y el control de traducción por turno.
-- [ ] 4D Refactor de `VoiceSession.tsx` a hooks + componentes; estados visuales del turno.
-- [ ] 4E Accesibilidad (foco, contraste, etiquetas, `aria-live` en subtítulos) y pruebas en móvil real.
+Solo si, tras 2A/2B/3, no se cumple la meta de latencia (H6).
+- [ ] Primero evaluar la alternativa simple: **streaming de texto** y TTS **frase por frase** pedido por el cliente
+      (sin audio en base64 ni protocolo propio).
+- [ ] Solo si hace falta más: `/api/turn` con eventos NDJSON, `useAudioQueue`, cancelación limpia.
+- [ ] `/api/cascade` se conserva detrás de una bandera hasta validar.
 
-**Aceptación:** Lighthouse móvil ≥ 90 en Accesibilidad; sin estilos *inline* críticos;
-una persona nueva completa una sesión sin instrucciones.
+**Aceptación:** p50 al primer audio ≤ 4 s (A1/A2) y ≤ 5 s (B1/B2) con conexión móvil normal; p95 ≤ 8 s.
 
-### Fase 5 — Robustez y operación (3–5 días)
+### Fase 4 — Rediseño del frontend (diseño desde 1A; implementación tras la 3)
 
-- [ ] Cadenas con respaldo activas y probadas apagando proveedores a propósito.
-- [ ] Rate limit real, límites por sesión, topes de costo/uso (caracteres TTS, turnos).
-- [ ] Mensajes de error humanos en la UI (no `Error: TTS falló (500)`), con reintento.
-- [ ] Logs estructurados y guía corta de diagnóstico en `docs/`.
-- [ ] Pruebas automáticas mínimas: prompts (eval), guards, token, fallback; humo E2E del flujo.
-- [ ] Revisión de privacidad de tiers gratuitos y de la lista de variables de entorno en Vercel.
+Ver sección 3.
+- [ ] 4A Brief + tokens + 2–3 variantes de la pantalla principal (en paralelo a 1A/1B).
+- [ ] 4B Sistema de diseño (variables CSS + CSS Modules).
+- [ ] 4C Pantallas: acceso, configuración (nivel/modo), sesión (con panel de apoyo y control de traducción), resumen.
+      El **selector de motores de voz se mantiene visible**; solo se decidirá reubicarlo (p. ej. "modo
+      avanzado") cuando haya datos de uso reales, y nunca se eliminan motores que funcionan.
+- [ ] 4D Accesibilidad (foco, contraste, etiquetas, `aria-live`) y pruebas en móvil real.
 
-### Fase 6 — Backlog futuro (no comprometido)
+*(El refactor a hooks ya se hizo en 1A; aquí solo se restila.)*
 
-OpenAI Realtime o Gemini Live (voz-a-voz) · VAD manos libres con interrupción ·
-pronunciación real · PWA instalable · idioma meta configurable (practicar español) ·
-etiquetas por usuario y contadores sin contenido · pruebas visuales automatizadas.
+**Aceptación:** Lighthouse móvil ≥ 90 en Accesibilidad; sin estilos *inline* críticos; una persona nueva
+completa una sesión sin instrucciones.
+
+### Fase 5 — Robustez y operación (2–3 días)
+
+- [ ] Respaldo de TTS probado apagando proveedores a propósito.
+- [ ] Mensajes de error humanos con reintento; logs estructurados y guía corta de diagnóstico en `docs/`.
+- [ ] Pruebas mínimas: guards, prompts (`eval-coach`), token, humo del flujo.
+- [ ] Revisión de privacidad de los niveles gratuitos y de las variables de entorno en Vercel.
+
+### Fase 6 — Backlog (no comprometido)
+
+OpenAI Realtime / Gemini Live (voz-a-voz) · Magpie (si H9 falla) · saludo pregrabado por nivel ·
+`/api/translate` para frases del usuario · VAD manos libres · pronunciación real · PWA ·
+practicar español como idioma meta · `APP_USERS` y contadores sin contenido ·
+capa `lib/pipeline/*` con varios proveedores (solo si H4/H5/H7 lo justifican).
 
 ## 3. Diseño del frontend: qué herramienta usar
 
 **Recomendación: Antigravity como herramienta principal; Figma no es necesario para esta app.**
 
-- Es **una sola pantalla con 4 estados**, desarrollada por una persona: Figma añade un paso
-  intermedio que no se amortiza. Antigravity edita el código real, puede abrir el navegador
-  para ver el resultado y itera rápido con tus créditos.
-- Los créditos de **OpenRouter** guárdalos para **pruebas de modelos** en el benchmark
-  (probar LLMs alternativos con una sola clave) y como reserva, no para diseñar.
-- **Gemini / AI Studio** (tu cuenta) sirve para explorar ideas visuales; si existe en tu cuenta
-  una herramienta de prototipado de interfaces de Google, úsala para generar variantes y
-  luego llévalas a Antigravity (verificar disponibilidad).
+- Es **una sola pantalla con 4 estados**, hecha por una persona: Figma añade un paso que no se amortiza.
+  Antigravity edita el código real, puede abrir el navegador y itera rápido con tus créditos.
+- Los créditos de **OpenRouter** guárdalos para **pruebas de modelos** (2B) y como reserva.
+- **Gemini / AI Studio** sirve para explorar ideas visuales; llévalas después a Antigravity.
 
 **Proceso para elegir un buen diseño sin ser diseñador:**
-1. **Brief de una página**: público (4 personas, móvil), tono (cálido, calmado, sin recargar),
-   3 pantallas y los 4 estados del turno, referencias (apps de meditación/idiomas que te gusten).
-2. **Tokens primero**: paleta (1 color de acento + neutros), tipografía (1 familia),
-   espaciados y radios. Es lo que más consistencia da.
-3. **Pedir 3 variantes** de la pantalla de sesión (p. ej. *minimal centrada en el micrófono*,
-   *estilo chat*, *tarjetas grandes*) y compararlas en tu celular con una frase real.
-4. **Elegir con criterios**: ¿se entiende en 3 segundos?, ¿el botón se alcanza con el pulgar?,
-   ¿se lee con luz de día?
+1. **Brief de una página**: público (4 personas, móvil), tono (cálido, calmado), 3 pantallas y los 4 estados del turno.
+2. **Tokens primero**: 1 color de acento + neutros, 1 tipografía, espaciados y radios.
+3. **Pedir 3 variantes** de la sesión (*minimal centrada en el micrófono*, *estilo chat*, *tarjetas grandes*)
+   y compararlas en tu celular con una frase real.
+4. **Elegir con criterios**: ¿se entiende en 3 segundos?, ¿el botón se alcanza con el pulgar?, ¿se lee con luz de día?
 5. Implementar la ganadora con CSS Modules y variables CSS; revisar contraste y accesibilidad.
 
-## 4. Decisiones pendientes (necesito tu respuesta antes de la fase indicada)
+## 4. Decisiones pendientes
 
-| # | Decisión | Opciones | Fase |
+| # | Decisión | Opciones | Antes de |
 |---|---|---|---|
-| 1 | ¿Qué TTS por defecto? | Magpie→ElevenLabs de respaldo (recomendado) · ElevenLabs primero | 0 |
-| 2 | ¿Idioma que se practica? | Solo inglés (usuarios hispanohablantes) · inglés y español | 1 |
-| 3 | ¿Nivel por sesión o recordado en el dispositivo? | Recordar en `localStorage` (recomendado) · preguntar siempre | 1 |
-| 4 | ¿Etiquetas por usuario? | No (hoy) · lista en env para logs/contadores | 5 |
-| 5 | Aceptar términos de datos del tier gratuito de Gemini | Sí / No (entonces Gemini solo para pruebas) | 2B |
-| 6 | ¿Historial de vocabulario en el dispositivo? | Sí (`localStorage`) · No | 3 |
-| 7 | ¿Descarga como ZIP o archivos sueltos? | ✅ **Resuelta: `session.zip`** (preferencia del usuario) | 3 |
-| 8 | ¿"Hablar con apoyo" arranca activado por defecto? | Activado en A1/A2 y desactivado en B1/B2 (recomendado) · siempre desactivado | 1 |
-| 9 | ¿Las traducciones se muestran siempre al español? | ✅ **Resuelta: siempre al español**, en todos los niveles | 1 |
-| 10 | Formato de respuesta del LLM | Etiquetas `<say>…` (mejor para streaming) · JSON estricto | 1 |
+| 1 | **TTS por defecto** | Se decide con datos en 0B (latencia, calidad, estabilidad). **No se elimina ningún motor.** *(Magpie solo entra si pasa H9.)* | 1A |
+| 2 | **Idioma que se practica** ⚠️ *bloquea 1A* | **Inglés como idioma meta, español como apoyo en pantalla** (recomendado) · inglés y español | 1A |
+| 3 | Nivel recordado en el dispositivo | `localStorage` (recomendado) · preguntar siempre | 1A |
+| 4 | Etiquetas por usuario | No (hoy) | Backlog |
+| 5 | Términos de datos del nivel gratuito de Gemini | Aceptar / Gemini solo para pruebas | 2B |
+| 6 | Historial de vocabulario en el dispositivo | Sí (`localStorage`) / No | 3 |
+| 7 | Descarga | ✅ **Resuelta: `session.zip`** | — |
+| 8 | "Hablar con apoyo" activado por defecto | Activado en A1/A2, desactivado en B1/B2 (recomendado) | 1B |
+| 9 | Traducción | ✅ **Resuelta: siempre al español, en todos los niveles** | — |
+| 10 | Formato de la respuesta del LLM | *Ya no es decisión tuya:* se decide con el PoC de H3 en 1B (variante A, B o plan C) | 1B |
+| 11 | **Rotación de la clave de AssemblyAI y de `APP_PASSWORD`** | ⏸️ **Pospuesta por el usuario.** Riesgo aceptado: están en texto plano en `.claude/settings.local.json` (ya ignorado por Git, nunca commiteado). Rotar **antes** de compartir el equipo o el repositorio, o si ese archivo llegara a un commit | Antes de compartir |
+| 12 | Rate limit / fuerza bruta | Reglas del firewall de Vercel · contraseña larga y aceptar el riesgo | 0A |
 
 ## 5. Riesgos y mitigaciones
 
 | Riesgo | Mitigación |
 |---|---|
-| Cuotas gratuitas cambian o se agotan | Cadenas con respaldo; tope de uso por sesión; benchmark repetible |
-| Gemini/Groq/Deepgram no rinden mejor que lo actual con acento hispano | El benchmark decide con evidencia; se conserva AssemblyAI |
-| Streaming complica el cliente (huecos entre frases, cancelaciones) | Flag para volver a `/api/cascade`; pruebas en móvil; frases no demasiado cortas |
-| Límites de tiempo de funciones en Vercel | `maxDuration`, medición, región cercana; confirmar plan/limites vigentes |
-| Prompts por nivel "se desvían" | `eval-coach` en cada cambio de prompt; topes duros con `max_tokens` |
-| La respuesta estructurada (traducción + ayudas) alarga la generación y rompe el formato a veces | La parte hablada va **primero**; el TTS arranca sin esperar el resto; parser con respaldo; `eval-coach` mide formato y latencia con apoyo on/off |
-| Las ayudas se vuelven una muleta o resuelven la pregunta | Reglas por nivel (B2 sin ayudas por defecto), máximo ~1 línea por idea, revisión humana periódica; el estudiante puede apagarlas |
-| El TTS lee traducciones o etiquetas por error | Al TTS solo llega la sección `say`; prueba automática que verifica que nada de `say_es`/`support` se envía al motor de voz |
-| El ZIP consume memoria en móviles | Pocos audios por sesión (5 min), liberar `Blob`/URLs, generar el ZIP solo al pulsar descargar |
-| Rediseño rompe el flujo de audio | Separar hooks de UI antes de restilar; cambios por PR pequeños |
-| Autoplay de audio bloqueado en móviles | Iniciar la reproducción tras un gesto del usuario (el toque del micrófono ya lo es); probar en iOS/Android |
+| Medir con turnos solapados o con la cuota de ElevenLabs agotándose falsea la línea base | 0A (candado de turno) **antes** de 0B; anotar el motor de cada turno y vigilar la cuota de ElevenLabs |
+| Romper algo que hoy funciona para usuarios reales | Guardarraíles 0.2; una rama por fase; punto de retorno en Git antes de cada fase; cambios pequeños y reversibles |
+| Perder tiempo integrando Magpie si el endpoint no existe | H9: una petición real, máximo 1 h; si falla, backlog |
+| Fase 1 demasiado grande | Partida en 1A (niveles) y 1B (traducción + apoyo) |
+| El formato estructurado alarga la respuesta (sin streaming) | PoC de H3: una llamada vs. dos en paralelo vs. bajo demanda; criterio ≤ +1 s |
+| Dos llamadas en paralelo agotan el límite gratuito de NVIDIA | Medir tasa de peticiones en el PoC; si se excede, plan C |
+| `max_tokens` estricto + posible razonamiento interno (`<think>`) | H10 en 0A; filtrar `<think>`; margen en el tope |
+| Idioma meta sin decidir ⇒ prompts, voz y traducción sobre supuestos distintos | Decisión #2 bloquea 1A |
+| Voz equivocada con frases cortas/acentos (heurística) | El idioma sale de la configuración de la sesión |
+| Autoplay bloqueado en iOS | Desbloquear el audio dentro del toque; probar en iPhone |
+| Medir en móvil sin consola | `Server-Timing` + `?debug=1` |
+| Estado en memoria en serverless (circuit breaker, rate limit) | No se usa; respaldo por petición; firewall de Vercel |
+| Cuotas gratuitas cambian o se agotan | Topes por sesión; benchmark repetible; ElevenLabs solo de reserva |
+| `eval-coach` consume el límite gratuito | Solo al cambiar el prompt; muestra reducida |
+| Las ayudas se vuelven muleta | Reglas por nivel (B2 sin ayudas), ~1 línea por idea, interruptor |
+| Clave en `.claude/settings.local.json` | Ignorado en Git; rotación pospuesta (decisión #11) |
+| ZIP consume memoria en móviles | Pocos audios, liberar `Blob`/URLs, generar solo al pulsar |
 
 ## 6. Orden recomendado (resumen ejecutable)
 
 ```mermaid
 flowchart LR
-  F0[Fase 0\nBase + orden] --> F1[Fase 1\nNiveles + prompts\n+ Hablar con apoyo\n+ traducción]
-  F1 --> F2A[2A\nVictorias rápidas]
-  F2A --> F2B[2B\nProveedores + benchmark]
-  F2B --> F2C[2C\nStreaming]
-  F2C --> F3[Fase 3\nTraducción · descargas · 3 palabras]
-  F3 --> F4C[4B–4E\nImplementar diseño]
-  F4C --> F5[Fase 5\nRobustez]
-  F1 -. en paralelo .-> F4A[4A\nBrief + variantes]
-  F4A --> F4C
+  F0A[0A Estabilidad\ny seguridad] --> F0B[0B Línea base\n+ TTS + Magpie]
+  F0B --> F0C[0C Orden\nde la casa]
+  F0C --> F1A[1A Niveles\n+ prompts + hooks]
+  F1A --> F1B[1B Traducción\n+ Hablar con apoyo]
+  F1B --> F2A[2A Victorias\nrápidas + ASR]
+  F2A --> F2B[2B Benchmark\nen scripts]
+  F2B --> F3[3 Aprendizaje\n+ session.zip]
+  F3 --> F4[4 Diseño]
+  F4 --> F5[5 Robustez]
+  F2B -. solo si no se cumple la meta .-> F2C[2C Streaming]
+  F2C -.-> F3
+  F1A -. en paralelo .-> F4A[4A Brief + variantes]
+  F4A --> F4
 ```
 
-**Siguiente paso concreto:** Fase 0 → medir la línea base (10 turnos) y responder las decisiones 1–3, 8 y 10.
+**Siguiente paso concreto:** cerrar las decisiones **#2** (idioma) y **#12**, y empezar la **Fase 0A** en una rama propia.
+
+---
+
+## Anexo A — Registro de la auditoría (2026-11-07)
+
+Auditoría de solo lectura hecha con Antigravity (Opus 5.5). Veredicto sobre cada punto y dónde se aplicó.
+
+| ID | Hallazgo | Veredicto | Aplicado en |
+|---|---|---|---|
+| C1 | Magpie choca con la decisión 7 y su endpoint nunca se validó | ✅ Verificado; ⚠️ **parcial**: no se elimina del plan, se **valida (H9, ≤ 1 h)** y, si falla, va a backlog | 0B, H9, #1 |
+| C2 | "Las ayudas no retrasan el audio" es falso sin streaming | ✅ **Aceptado**; se reformula (objetivo ≤ +1 s, medido) y se compara 1 llamada vs. 2 vs. bajo demanda | 0.7, 1.2, 1B |
+| C3 | Idioma meta sin decidir y contradicciones (mezcla vs. audio monolingüe) | ✅ **Aceptado**; bloquea 1A; A1 deja de mezclar idiomas en el audio | 1.4, #2 |
+| C4 | Estado `processing` se pierde; turnos pueden solaparse | ✅ **Verificado en código** (`audio-capture.ts`, `handleRecordingStop`); P0 | 0A |
+| C5 | Clave real en `.claude/settings.local.json` | ✅ Verificado. **Ignorado en Git** ya hecho; **rotación pospuesta por el usuario** (#11) | #11 |
+| — | Sondeo `while(true)` y sin `maxDuration` | ✅ Aceptado | 0A |
+| — | ElevenLabs por defecto agota su cuota; `speak` sin tope | ⚠️ **Parcial:** el tope de texto se hace en 0A; **el valor por defecto no cambia hasta medir** (0B) | 0A, 0B |
+| — | Ocultar el selector de motores TTS | ❌ **Rechazado por ahora**: los motores funcionan; se decide con datos | 4C, Anexo B |
+| — | "Fluidez (OpenAI)" da 500 o crea sesión de pago | ✅ Aceptado: quitar de la UI | 0A |
+| — | `/api/feedback` acepta `system` | ⚠️ **Matizado**: `session-review.ts` descarta el rol `system`; el riesgo real es un proxy LLM sin tope | 0A, estadoActual |
+| — | Fuerza bruta sin rate limit | ✅ Aceptado; sin memoria local (serverless) | 0A, #12 |
+| — | Historial desincronizado al fallar | ✅ Aceptado | 0A |
+| — | Circuit breaker y rate limit en memoria no sirven en serverless | ✅ Aceptado: se retiran del plan | 1.1 |
+| — | Fase 1 depende de `/api/translate` (Fase 3) | ✅ Aceptado: nace en 1B | 1B |
+| — | `max_tokens` + posible `<think>` | ✅ Aceptado | H10, 0A |
+| — | Refactor a hooks llega tarde | ✅ Aceptado: pasa al inicio de 1A | 1A |
+| — | Línea base pide niveles inexistentes | ✅ Aceptado: línea base con el prompt actual | 0B |
+| — | H7 contradice "sesión continúa con otro proveedor" | ✅ Aceptado: respaldo solo en TTS | 2B, ObjetivosYVision |
+| — | Fase 0 sobrecargada | ✅ Aceptado: 0A / 0B / 0C | 2 |
+| — | Fase 1 demasiado grande | ✅ Aceptado: 1A / 1B | 2 |
+| — | ASR debe probarse en 2A, no en 2B | ✅ Aceptado | 2A |
+| — | Fase 3 no debe esperar a 2C | ✅ Aceptado: orden 2A → 2B → 3 → 2C | 2 |
+| — | Límites de entrada en Fase 0, no en 5 | ✅ Aceptado | 0A |
+| — | Tensión en A1 con 8–12 palabras | ✅ Aceptado: A1 = 10–15 | 1.4 |
+| — | Autoplay en iOS frágil | ✅ Aceptado | 2A |
+| — | Logs solo en consola del navegador | ✅ Aceptado: `Server-Timing` + `?debug=1` | 1.5, 0B |
+| — | Detector de idioma con `\b` sin flag `u` | ✅ Aceptado: se reemplaza por idioma de la sesión | 1A |
+| — | `Content-Type` fijo `audio/mpeg`; `blob:` sin liberar | ✅ Aceptado | 3 |
+| — | Documentos desfasados (README, SETUP, `.env.example`, duplicado, restos) | ✅ Aceptado | 0C |
+| — | "Corregir" `iteraciones.md` (es histórico) | ✅ Aceptado: no se corrige, solo lleva aviso | 0C |
+| — | `lint` sin ESLint | ✅ Aceptado | 0C |
+| — | Commit citado en `estadoActual` y numeración de hallazgos | ✅ Corregido | estadoActual |
+
+## Anexo B — Qué se recortó o aplazó (complejidad innecesaria)
+
+| Elemento | Decisión | Motivo |
+|---|---|---|
+| Magpie / `nvidia-tts.ts` | **Se valida (H9); backlog si falla** | Endpoint sin verificar; no se elimina a ciegas |
+| OpenAI realtime/cascade en la UI; botón Gemini TTS | **Quitar de la UI** (código a backlog) | No funcionan; coste potencial |
+| Nivel y modo firmados en el token | **Eliminado** | No hay nada que proteger; se validan contra listas cerradas |
+| `registry` + `fallback` + circuit breaker | **Aplazado** (solo si H4/H5/H7 lo exigen) | Estado en memoria inútil en serverless; benchmark por scripts |
+| `/api/turn` NDJSON con audio | **Condicional** (2C) | Base64 +33 %, límites de duración, cliente complejo |
+| "3 palabras" por turno + `/api/vocab` + vocabulario del resumen | **Unificado** | Un solo endpoint y un solo flujo |
+| `/api/translate` para frases del usuario | **Aplazado** | Fuera del objetivo principal (el endpoint nace solo como respaldo) |
+| Saludo pregrabado por nivel | **Backlog** | No existe hoy; función nueva |
+| Selector visible de 5 motores de voz | **Se mantiene.** La auditoría proponía ocultarlo; se rechaza por ahora | Los motores funcionan y la comparación sigue siendo útil; se reevalúa con datos de uso |
+| `session.zip` | **Se mantiene, al final de la Fase 3** | Preferencia del usuario; no bloquea nada |
+| `APP_USERS`, historial en `localStorage` | **Backlog** | Opcionales |
