@@ -1,3 +1,5 @@
+> ⚠️ **Documento histórico.** Ya no es el plan vigente: lo reemplaza [ObjetivosNoviembre/](./ObjetivosNoviembre). Puede contradecir el código y el plan actual (p. ej. mezcla de idiomas por nivel, modelo y TTS).
+
 # Voice Coach - Roadmap de Mejoras
 
 Guía de implementación organizada por prioridad y dependencias.

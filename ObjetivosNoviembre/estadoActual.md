@@ -1,7 +1,14 @@
 # Estado actual de Voice Coach (corte: noviembre 2026)
 
-> Resumen **verificado contra el código** (no solo contra `CLAUDE.md`).
+> Resumen **verificado leyendo el código** (commit `be3e5d9`, etiqueta `punto-estable-2026-11-06`).
 > Donde el código y la documentación se contradicen, aquí manda el código y se marca con ⚠️.
+>
+> **Cómo leer las etiquetas:** 🟢 *Verificado* = comprobado en el código · 🟡 *Hipótesis* = causa probable
+> **sin medir** (se valida con la línea base de la Fase 0). Nada aquí describe el futuro; para eso
+> ver [PasosObjetivo.md](./PasosObjetivo.md).
+>
+> **No verificado todavía (no se ejecutó la app):** tiempos reales por etapa, qué motor de voz usa
+> cada persona, estado de las cuotas gratuitas, comportamiento en móvil.
 
 ## 1. Qué es hoy la aplicación
 
@@ -68,9 +75,25 @@ modelo NVIDIA un JSON con fortalezas / mejoras / cierre. Nada se guarda en servi
 - Cronómetro de 5 min; el backend expira el token.
 - Logs de tiempos en consola del navegador (`⏱️` por etapa) — **base para medir latencia**.
 
+## 4b. Hoy vs. adónde queremos llegar
+
+| Aspecto | Hoy (🟢 código) | Queremos (ver plan) | Fase |
+|---|---|---|---|
+| Niveles | Ninguno; un prompt único | A1–B2 con reglas propias | 1 |
+| Largo de respuesta | Sin límite (`max_tokens` ausente) | Tope por nivel | 1 |
+| Corrección | Instruida en prompt, sin formato fijo | Implícita y consistente | 1 |
+| Traducción | No existe | En todo, todos los niveles | 1 |
+| Apoyo para responder | No existe | "Hablar con apoyo" | 1 |
+| Latencia | 3 llamadas en serie, sin streaming (🟡 sin medir) | ≈ 3–5 s al primer audio | 2 |
+| Proveedores | NVIDIA + AssemblyAI + TTS elegido, sin respaldo automático | Cadenas con respaldo (si la medición lo justifica) | 2/5 |
+| Palabras nuevas | No existe | 3 por sesión, con traducción | 3 |
+| Descargas | No existen (solo copiar texto) | `session.zip` en el navegador | 3 |
+| Frontend | Estilos inline, componente de ~570 líneas | Sistema de diseño + hooks | 4 |
+| Validación de entradas / rate limit | Parcial / placeholder | Real | 0 y 5 |
+
 ## 5. Hallazgos (lo que hoy frena el objetivo)
 
-### Latencia (la queja principal)
+### Latencia (la queja principal) — causas 🟡 hipótesis hasta medir; la estructura en serie es 🟢
 1. **ASR con subida + sondeo**: AssemblyAI se usa en modo "archivo pregrabado"
    (upload → crear → poll). Es probablemente la etapa más lenta. *Hipótesis: sin medir.*
 2. **LLM sin límite de longitud**: no hay `max_tokens` ni regla de brevedad por turno;
@@ -90,8 +113,9 @@ modelo NVIDIA un JSON con fortalezas / mejoras / cierre. Nada se guarda en servi
 9. El feedback final no conoce el nivel ni extrae vocabulario nuevo.
 
 ### Seguridad / robustez
-10. `/api/cascade` acepta `messages` del cliente **sin validar roles ni tamaño**
-    (un cliente podría inyectar mensajes `system`).
+10. 🟢 `/api/cascade` acepta `messages` del cliente **sin validar roles ni tamaño**
+    (un cliente podría inyectar mensajes `system`). `/api/feedback` **acepta explícitamente**
+    el rol `system` y no limita el tamaño; `/api/tts-benchmark` no limita la longitud del texto.
 11. Rate limit es un *placeholder* que siempre devuelve `true`.
 12. Cuotas gratuitas compartidas entre 4 usuarios (ElevenLabs 10k caracteres/mes se
     agota rápido); no hay cadena de respaldo automática entre motores.
@@ -103,11 +127,20 @@ modelo NVIDIA un JSON con fortalezas / mejoras / cierre. Nada se guarda en servi
     `ttsProvider: 'elevenlabs'` fijo, así que Magpie no se usa desde la UI.
 14. ⚠️ `.env.example` trae `NVIDIA_CHAT_MODEL=deepseek-ai/deepseek-v4-flash`, modelo dado
     de baja (error 410, ver commit `7aca324`). Copiarlo rompe el LLM.
-15. ⚠️ `CLAUDE.md` aún marca Iteraciones 2 y 3 como pendientes; el código ya las tiene.
+15. ✅ *Resuelto:* `CLAUDE.md` estaba desactualizado (iteraciones 2–3 "pendientes", árbol de carpetas
+    corrupto, mezclaba plan con estado); se reescribió como "solo lo de hoy". `ROADMAP.md`,
+    `ROADMAP2.md` e `iteraciones.md` ahora llevan aviso de **histórico**; `README.md` sigue
+    diciendo DeepSeek/ElevenLabs (pendiente en Fase 0).
 16. ⚠️ `ProviderSelector` ofrece "Fluidez (OpenAI)", que lanza *"Modo realtime no implementado"*.
 17. Documentos duplicados/mal ubicados: `arquitectura-coach-voz-bilingue.md` es copia de
     `docs/arquitectura.md`; `types/ProximosPasos.md` es un volcado de chat.
 18. El temporizador de la UI está fijo en 5 (`maxMinutes={5}`) aunque el token usa `SESSION_MAX_MINUTES`.
+
+22. 🟢 `process.env` se lee fuera de `lib/config.ts` en `nvidia-cascade.ts` (`ELEVENLABS_API_KEY`) y
+    `nvidia-tts.ts` (`NVIDIA_TTS_ENDPOINT`), contra la convención del proyecto.
+23. 🟡 `detectLanguage` (en `lib/language-detector.ts`) decide la voz con una heurística de palabras
+    comunes. Con A1 en modo mixto (frases cortas ES/EN) puede equivocarse de voz: a vigilar al
+    introducir mezcla de idiomas y traducciones.
 
 ### Frontend
 19. Estilos *inline* sin sistema de diseño; cuerpo oscuro (`#0b0d10`) con paneles blancos

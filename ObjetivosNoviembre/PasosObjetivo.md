@@ -23,7 +23,24 @@ Complementa [estadoActual.md](./estadoActual.md) (dónde estamos) y
    defecto (abierto/plegado), no la disponibilidad. Esto reemplaza la idea inicial de un
    `/api/translate` en la ruta crítica: la traducción de Sophia sale en la misma respuesta.
 
-## 1. Arquitectura objetivo
+## 1. Arquitectura propuesta (hipótesis por validar)
+
+> **Estado: propuesta, no decisión.** Nada de esta sección existe en el código ni está validado.
+> Es la mejor apuesta *actual*; cada pieza tiene una compuerta de validación (1.0) y se descarta
+> o se cambia si la medición dice otra cosa. Lo vigente está en [CLAUDE.md](../CLAUDE.md).
+
+### 1.0 Hipótesis y cómo se validan
+
+| # | Hipótesis (no verificada) | Cómo se valida | Si falla |
+|---|---|---|---|
+| H1 | La mayor parte de la latencia está en ASR y en respuestas largas, no solo en el LLM | Línea base de 10 turnos (Fase 0) | Reordenar prioridades de la Fase 2 |
+| H2 | Respuestas cortas por nivel recortan latencia notable sin perder calidad | Fase 1 + re-medición (2A) | Atacar ASR/TTS primero |
+| H3 | `nemotron-3.5-lightning` sigue bien un formato con etiquetas (`say`/`say_es`/`support`) | **Prueba de concepto en Fase 0** con 20 turnos en 4 niveles | JSON estricto, o 2 llamadas (habla / ayudas) |
+| H4 | Gemini (u otro) mejora latencia o calidad frente a NVIDIA | Benchmark 2B con las mismas entradas | Se mantiene NVIDIA |
+| H5 | Otro ASR mejora tiempo y precisión con acento hispanohablante | Benchmark 2B | Se mantiene AssemblyAI |
+| H6 | El streaming por frases compensa su complejidad | Compuerta tras 2A/2B: solo si no se cumple la meta | Se omite 2C |
+| H7 | Cadenas con respaldo por etapa son necesarias con 4 usuarios | Observar fallos/cuotas reales en uso | Solo respaldo en TTS |
+| H8 | El ZIP en navegador es viable en móviles con ~5 audios | Prueba en iOS y Android en Fase 3 | Descargas sueltas |
 
 ### 1.1 Principios
 
@@ -37,7 +54,7 @@ Complementa [estadoActual.md](./estadoActual.md) (dónde estamos) y
 - **Prompts como código versionado**, generados por `nivel × modo`, con pruebas.
 - **UI separada de la lógica**: hooks para sesión y audio, componentes puros para presentación.
 
-### 1.2 Flujo objetivo de un turno
+### 1.2 Flujo propuesto de un turno (depende de H3 y H6)
 
 ```mermaid
 sequenceDiagram
@@ -84,7 +101,10 @@ traducción y ayudas, que no están en la ruta crítica del audio.
 - `/api/translate` se conserva **solo** para lo que no pasa por esta respuesta: frases del usuario
   y texto pegado, y el caso de respaldo anterior.
 
-### 1.3 Estructura de código propuesta
+### 1.3 Estructura de código propuesta (se construye por fases, no de golpe)
+
+Regla de oro: **no crear una capa hasta que una fase la necesite**. En Fase 1 solo hacen falta
+`lib/coach/*`; `pipeline/`, nuevos proveedores y `/api/turn` esperan a su compuerta.
 
 ```
 lib/
@@ -168,17 +188,47 @@ Estos números se pasan al prompt **y** a `max_tokens` como tope duro.
 
 **Objetivo:** partir de verdad, no de suposiciones.
 
+- [ ] **Auditoría de documentos (solo lectura)** antes de programar — ver 2.1 al final de esta fase.
+- [ ] **Prueba de concepto de H3**: 20 turnos (4 niveles × 5 entradas) con el modelo actual pidiendo
+      el formato etiquetado; medir % de respuestas bien formadas y palabras habladas por nivel.
 - [ ] Tomar la **línea base**: 10 turnos en cada nivel de uso real (móvil y PC), anotando
       transcripción / LLM / TTS / total desde los logs `⏱️`. Guardar tabla en `ObjetivosNoviembre/lineaBase.md`.
-- [ ] Corregir incoherencias: `.env.example` (modelo EOL), `CLAUDE.md` (iteraciones, TTS
-      real, nueva sección de este plan), borrar o mover `types/ProximosPasos.md` y
-      `arquitectura-coach-voz-bilingue.md` (duplicado).
+- [ ] Corregir incoherencias: `.env.example` (modelo EOL), `README.md` e `iteraciones.md` (dicen
+      DeepSeek/ElevenLabs), borrar o mover `types/ProximosPasos.md` y
+      `arquitectura-coach-voz-bilingue.md` (duplicado). *(Ya hecho: `CLAUDE.md` reescrito como "solo
+      lo de hoy" y avisos de "histórico" en `ROADMAP.md`, `ROADMAP2.md` e `iteraciones.md`.)*
+- [ ] Mover las lecturas de `process.env` fuera de `config.ts` (`ELEVENLABS_API_KEY`,
+      `NVIDIA_TTS_ENDPOINT`) a `lib/config.ts`.
 - [ ] Decidir y arreglar el **TTS "Cascada"** (hallazgo 13): ¿Magpie primero y ElevenLabs de respaldo?
 - [ ] Ocultar/desactivar "Fluidez (OpenAI)" mientras no funcione.
 - [ ] `maxDuration` y región en los handlers; validar `messages` (solo `user`/`assistant`, tamaño/turnos).
 - [ ] Tomar las **decisiones pendientes** (sección 4).
 
-**Aceptación:** tabla de línea base creada; build/typecheck verdes; ningún cliente puede enviar rol `system`.
+**Aceptación:** tabla de línea base creada; resultado de H3 documentado; informe de auditoría sin
+contradicciones abiertas; build/typecheck verdes; ningún cliente puede enviar rol `system`
+(en `/api/cascade` **y** `/api/feedback`) ni textos sin límite (incluido `/api/tts-benchmark`).
+
+#### 2.1 Auditoría con Antigravity (solo lectura, antes de programar)
+
+Prompt sugerido:
+
+```
+Lee, en este orden:
+- CLAUDE.md
+- ObjetivosNoviembre/estadoActual.md
+- ObjetivosNoviembre/ObjetivosYVision.md
+- ObjetivosNoviembre/PasosObjetivo.md
+
+No programes y no modifiques archivos. Haz una auditoría completa e identifica:
+- contradicciones entre documentos
+- incoherencias con el código actual (verifícalas leyendo el código)
+- deuda técnica
+- riesgos
+- complejidad innecesaria o arquitectura especulativa sin hipótesis que la justifique
+Entrega un informe ordenado por gravedad, con archivo y línea cuando aplique.
+```
+
+Después se corrigen los documentos según el informe y recién entonces se empieza la Fase 1.
 
 ### Fase 1 — Cerebro adaptativo (2–4 días) · *mayor impacto percibido, costo $0*
 

@@ -1,172 +1,126 @@
-# CLAUDE.md — Contexto del proyecto para Claude Code
+# CLAUDE.md — Cómo es Voice Coach HOY
 
-Este archivo existe para que cualquier sesión de Claude Code tenga el contexto completo
-sin tener que releer el proyecto entero ni volver a preguntar decisiones ya tomadas.
-Léelo primero. Si algo aquí contradice lo que ves en el código, el código manda y
-este archivo necesita actualizarse (dilo explícitamente si lo notas).
+Contexto operativo para cualquier sesión de agente. **Describe solo lo que existe y lo que
+está decidido.** Los planes, ideas y arquitectura futura viven en
+[`ObjetivosNoviembre/`](./ObjetivosNoviembre) y son *propuestas*, no hechos.
+Si algo de aquí contradice el código, el código manda: dilo y actualiza este archivo.
 
-## Qué es este proyecto
+## Qué es
 
-Coach conversacional de voz bilingüe (español/inglés) para practicar idiomas.
-**Uso personal**, no es un producto comercial. Sesiones cortas (~5 min), sin
-memoria persistente entre sesiones, sin sistema de cuentas.
+Coach conversacional de voz (Sophia) para practicar inglés/español. **Uso privado** (~4 personas),
+sesiones de ~5 min, sin cuentas, sin base de datos, sin memoria entre sesiones.
 
-La especificación de arquitectura completa está en `docs/arquitectura.md`.
-Ese documento es la fuente de verdad para decisiones de diseño; este `CLAUDE.md`
-es un resumen operativo para no tener que releerlo entero en cada sesión.
+## Dónde está cada documento
 
-## Decisiones de arquitectura ya tomadas (no las reabras sin razón nueva)
+| Documento | Para qué |
+|---|---|
+| `CLAUDE.md` (este) | Estado vigente, decisiones y restricciones |
+| `ObjetivosNoviembre/estadoActual.md` | Diagnóstico detallado y hallazgos verificados |
+| `ObjetivosNoviembre/ObjetivosYVision.md` | Hacia dónde vamos (lenguaje natural) |
+| `ObjetivosNoviembre/PasosObjetivo.md` | Roadmap y **arquitectura propuesta (hipótesis)** |
+| `docs/arquitectura.md`, `docs/SETUP.md` | Diseño original y puesta en marcha |
+| `ROADMAP.md`, `ROADMAP2.md`, `iteraciones.md`, `RESUMEN-ITERACION-*.md` | **Histórico**; no seguir como plan |
 
-1. **Proveedor actual (MVP):** Stack híbrido gratuito, modo cascada:
-   - `nvidia-cascade` → **AssemblyAI** (ASR, transcripción) → **NVIDIA NIM**
-     `nvidia/nemotron-3.5-lightning-30b-a3b` (razonamiento/coach, configurable en
-     `lib/config.ts`) → **ElevenLabs** (TTS, `ELEVENLABS_VOICE_ID`).
-     Costo $0 con tiers gratuitos de cada servicio.
-   - Motores TTS alternativos (solo síntesis, no ASR ni LLM), seleccionables en
-     `TTSSelector` y servidos por `POST /api/tts-benchmark`: Fish Audio, Deepgram
-     Aura-2, Cartesia Sonic, Kokoro/fal.ai. Gemini aparece en la UI como
-     "Próximamente" y no es seleccionable.
-   - **Razón:** NVIDIA NIM solo ofrece modelos de texto vía REST (`integrate.api.nvidia.com`).
-     Los modelos de audio (Canary ASR, Riva TTS) requieren self-hosting con gRPC/Docker,
-     incompatible con arquitectura serverless en Vercel.
+## Decisiones vigentes (no reabrir sin una razón nueva)
 
-2. **Proveedores futuros (cuando se tenga acceso a OpenAI):**
-   - `openai-realtime` → OpenAI Realtime API, modelo `gpt-realtime-mini`. Voz-a-voz nativa,
-     baja latencia. Será el modo **principal recomendado** (mejor fluidez). ~$0.03-0.05/min.
-   - `openai-cascade` → OpenAI en cascada: `whisper` (ASR) → `gpt-4o-mini` (razonamiento) 
-     → `tts-1` (TTS). Modo económico. ~$0.02/min.
-3. **Ninguna API key toca el frontend, nunca.** Todas las llamadas (AssemblyAI, NVIDIA,
-   ElevenLabs, y futuras OpenAI) pasan por el backend como proxy. Las keys viven solo
-   en variables de entorno del servidor.
-4. **Sin login de usuarios.** Auth mínima: una password compartida (`APP_PASSWORD` en
-   variables de entorno) que el backend valida antes de emitir cualquier token de sesión.
-5. **Sin persistencia de conversaciones.** El contenido de cada sesión vive solo en
-   memoria del cliente/servidor mientras dura la sesión (~5 min) y se descarta al
-   cerrarla. No hay base de datos de contenido conversacional. Si en el futuro se
-   agregan contadores de uso (minutos por token de usuario), eso es aparte del
-   contenido y no debe mezclarse.
-6. **Sesiones de 5 minutos**, con corte forzado tanto en frontend (temporizador) como
-   en backend (expiración del token de sesión) — el backend es la fuente de verdad,
-   el frontend es solo UX.
-7. **Hosting: Next.js en Vercel** (App Router). El "backend" son Route Handlers de
-   Next.js (`app/api/**/route.ts`), ejecutados como funciones serverless — no hay
-   servidor corriendo 24/7.
+1. **Cascada de proveedores gratuitos**, siempre por el backend como proxy:
+   AssemblyAI (ASR) → NVIDIA NIM (LLM) → TTS elegido. Coste objetivo ≈ $0.
+2. **Ninguna API key llega al frontend.** Viven solo en variables de entorno del servidor.
+3. **Sin login.** Una contraseña compartida (`APP_PASSWORD`) autoriza a emitir un token de sesión firmado.
+4. **Sin persistencia de conversaciones.** El contenido vive en memoria mientras dura la sesión y
+   se descarta. Cualquier exportación futura debe generarse en el navegador.
+5. **Sesiones de 5 minutos.** El backend es la fuente de verdad (expiración del token); el
+   temporizador del frontend es solo UX.
+6. **Hosting:** Next.js (App Router) en Vercel; el backend son Route Handlers serverless en
+   `app/api/**/route.ts`. Sin servidor 24/7.
+7. NVIDIA NIM solo se usa para texto (REST). Sus modelos de audio exigen self-hosting con
+   gRPC/Docker, incompatible con serverless.
 
-## Qué NO construir a menos que se pida explícitamente
+## No construir salvo petición explícita
 
-- Sistema de cuentas, login, JWT de usuario, OAuth.
-- Suscripciones, planes, pasarelas de pago.
-- Base de datos de contenido conversacional (transcripciones, historiales).
-- Memoria persistente entre sesiones (resúmenes automáticos, perfiles de usuario, etc.).
-- Servidores tradicionales (Express standalone, etc.) corriendo continuamente — todo
-  vive en Route Handlers de Next.js salvo que haya una razón concreta para cambiarlo.
+Cuentas/login/OAuth/JWT de usuario · suscripciones o pagos · base de datos de contenido
+conversacional · memoria entre sesiones · servidores tradicionales siempre encendidos.
 
-## Estructura del proyecto
+## Stack y flujo actuales (verificado en código)
+
+Por turno, el navegador hace **tres llamadas en serie** y reproduce el audio al final:
+
+1. `POST /api/cascade` `step=transcribe` (FormData, webm) → AssemblyAI: sube el audio, crea la
+   transcripción (`language_detection: true`) y sondea cada 250 ms.
+2. `POST /api/cascade` `step=respond` (historial completo) → NVIDIA NIM `chat/completions`,
+   modelo `nvidia/nemotron-3.5-lightning-30b-a3b` (configurable con `NVIDIA_CHAT_MODEL`).
+   Sin streaming, sin `max_tokens`.
+3. Síntesis de voz según el motor elegido en `TTSSelector`:
+   - `cascade` → `POST /api/cascade` `step=speak` con `ttsProvider: 'elevenlabs'` fijado por la UI.
+   - `fish-audio` · `deepgram` · `cartesia` · `kokoro` → `POST /api/tts-benchmark`.
+   - `gemini`: visible en la UI pero **no seleccionable** (no implementado).
+
+Otras piezas:
+- **Prompt único** de Sophia (`COACH_SYSTEM_PROMPT` en `lib/config.ts`); **no hay niveles**.
+- Captura: `MediaRecorder`, **toque para hablar / toque para parar** (el VAD existe pero está desactivado).
+- Se puede pegar un texto ("Enviar texto para analizar") que se manda como `[Texto para analizar]: …`.
+- Al terminar: `POST /api/feedback` (autenticado con la contraseña) devuelve un JSON de revisión de idioma.
+- Token de sesión: HMAC con `{provider, exp}`; vigencia = `SESSION_MAX_MINUTES` + 45 s de gracia.
+- Los proveedores OpenAI (`openai-cascade`, `openai-realtime`) son andamiaje **sin probar**;
+  el modo realtime lanza "no implementado" aunque el selector lo ofrece.
+
+## Desviaciones y deudas conocidas (detalle en `estadoActual.md`)
+
+- `NVIDIA_TTS` (Magpie) existe en `lib/providers/nvidia-tts.ts` y es el valor por defecto del
+  provider, pero **la UI no lo usa** (envía `elevenlabs`).
+- `/api/cascade` y `/api/feedback` aceptan `messages` del cliente sin validar roles ni tamaño
+  (incluido `system`); `/api/tts-benchmark` no limita la longitud del texto.
+- `process.env` se lee fuera de `lib/config.ts` en `nvidia-cascade.ts` (`ELEVENLABS_API_KEY`) y
+  `nvidia-tts.ts` (`NVIDIA_TTS_ENDPOINT`), contra la convención.
+- Rate limit en `/api/session` es un *placeholder* (siempre permite).
+- `SessionTimer` recibe `maxMinutes={5}` fijo, ignorando `SESSION_MAX_MINUTES`.
+- `.env.example` sugiere `NVIDIA_CHAT_MODEL=deepseek-ai/deepseek-v4-flash`, modelo dado de baja (410).
+
+## Estructura real del proyecto
 
 ```
 voice-coach/
-├─│   ├── globals.css
-─ CLAUDE.md                    ← este archivo
-├── docs/
-│   └── arquitectura.md          ← especificación completa (fuente de verdad de diseño)
+├── CLAUDE.md · README.md · package.json · tsconfig.json · next.config.js · .env.example
+├── ObjetivosNoviembre/         ← estadoActual · ObjetivosYVision · PasosObjetivo
+├── docs/                       ← arquitectura.md · SETUP.md
 ├── app/
-│   ├── layout.tsx
-│   ├── page.tsx                 ← pantalla única: password gate + sesión de práctica
+│   ├── layout.tsx · page.tsx · globals.css · test/page.tsx
 │   └── api/
-│       ├── session/route.ts     ← POST: valida password, abre sesión (realtime o cascada)
-│       ├── cascade/route.ts     ← POST: orquesta un paso de cascada (transcribe/respond/speak)
-│       ├── tts-benchmark/route.ts ← POST: TTS aislado (fish-audio/deepgram/cartesia/kokoro)
-│       └── feedback/route.ts    ← POST: resumen de idioma al cerrar la sesión
+│       ├── session/route.ts        ← valida contraseña, emite token
+│       ├── cascade/route.ts        ← transcribe | respond | speak
+│       ├── tts-benchmark/route.ts  ← TTS aislado (fish/deepgram/cartesia/kokoro)
+│       └── feedback/route.ts       ← revisión de idioma al cerrar
 ├── lib/
-│   ├── config.ts                ← lectura y validación de variables de entorno
-│   ├── session-token.ts         ← firma/verifica el token corto de sesión (sin BD)
-│   ├── session-review.ts        ← llama al modelo de texto con el prompt de revisor
-│   ├── tts/                     ← motores TTS alternativos (solo síntesis)
-│   └── providers/
-│       ├── types.ts             ← interfaces ProviderId, CascadeProvider, ChatMessage
-│       ├── openai-realtime.ts   ← crea sesión Realtime + client_secret efímero
-│       ├── openai-cascade.ts    ← implementa CascadeProvider con modelos OpenAI
-│       ├── nvidia-cascade.ts    ← implementa CascadeProvider con modelos NVIDIA NIM
-│       └── index.ts             ← factory: getCascadeProvider(id), createRealtimeSession(...)
-├── components/
-│   ├── PasswordGate.tsx         ← pantalla de acceso con password compartida
-│   ├── ProviderSelector.tsx     ← toggle "Fluidez (OpenAI)" / "Gratis (NIM)"
-│   ├── TTSSelector.tsx          ← motor de síntesis (cascade / fish / deepgram / cartesia / kokoro)
-│   ├── SessionTimer.tsx         ← cuenta regresiva de 5 min, dispara cierre
-│   ├── SessionFeedback.tsx      ← resumen de idioma tras "Sesión terminada."
-│   ├── Subtitles.tsx            ← panel de subtítulos en vivo (usuario + IA)
-│   └── VoiceSession.tsx         ← orquestador de UI que consume la sesión activa
-├── types/
-│   └── session.ts               ← tipos compartidos frontend/backend
-├── .env.example
-├── package.json
-├── tsconfig.json
-└── next.config.js
+│   ├── config.ts                   ← env + COACH_SYSTEM_PROMPT + SESSION_REVIEW_PROMPT
+│   ├── session-token.ts · session-review.ts · audio-capture.ts · language-detector.ts
+│   ├── providers/                  ← types · index (factory) · nvidia-cascade · nvidia-tts ·
+│   │                                 openai-cascade · openai-realtime
+│   └── tts/                        ← fishAudio · deepgram · cartesia · kokoro · index · types
+├── components/                     ← PasswordGate · ProviderSelector · TTSSelector · SessionTimer ·
+│                                     Subtitles · SessionFeedback · VoiceSession (orquestador, ~570 líneas)
+├── types/session.ts                ← tipos y opciones compartidas
+└── scripts/                        ← pruebas manuales (test-nvidia, test-live-session, …)
 ```
 
-## Estado actual del código (qué está implementado vs. qué falta)
+## Convenciones
 
-**✅ Implementado (Iteración 1 completa):**
-- ✅ Interfaz `CascadeProvider` con proveedor `nvidia-cascade` funcional usando:
-  - AssemblyAI para ASR (upload + poll pattern implementado)
-  - NVIDIA NIM (`nvidia/nemotron-3.5-lightning-30b-a3b`) para razonamiento
-  - ElevenLabs para TTS multilingual (opción por defecto del selector)
-  - Motores TTS alternativos en `lib/tts/` + `POST /api/tts-benchmark`
-  - Resumen de feedback al cerrar la sesión (`POST /api/feedback`), no bloquea el cierre
-- ✅ `POST /api/session`: valida password y emite token de sesión firmado para modo cascada
-- ✅ `POST /api/cascade`: verifica token y ejecuta el paso pedido (`transcribe` | `respond` | `speak`)
-- ✅ `lib/config.ts` actualizado con configuración del stack híbrido gratuito
-- ✅ `.env.example` actualizado con instrucciones para las 3 API keys necesarias
-- ✅ Componentes de UI con estructura y props definidas (sin lógica de audio todavía)
-
-**⏸️ Pendiente (ver `iteraciones.md` para el plan detallado):**
-- **Iteración 2:** Captura de micrófono (`getUserMedia`) + `MediaRecorder` + VAD simple
-  para grabar audio por turnos desde `VoiceSession.tsx`
-- **Iteración 3:** Conectar el flujo completo (grabar → transcribe → respond → speak → reproducir)
-  + manejo de historial de mensajes + subtítulos en vivo
-- **Iteración 4:** Pulido de UX (indicadores de estado, manejo de errores, CSS básico)
-- **Iteración 5 (futuro):** Integración de OpenAI cuando se tenga acceso
-  - Providers `openai-realtime` y `openai-cascade` (ya existen en scaffold, pendiente testing)
-  - Selector de proveedor en UI (3 opciones: Realtime/Cascade/Gratis)
-  - Lógica WebRTC para modo Realtime
-
-**Nota:** Los proveedores de OpenAI (`openai-realtime.ts`, `openai-cascade.ts`) están en el
-código como scaffold pero **no están testeados** porque no hay acceso a la API todavía.
-
-## Convenciones de código
-
-- TypeScript estricto (`strict: true`). No usar `any` salvo con comentario explicando por qué.
-- Next.js App Router. Route Handlers en `app/api/**/route.ts`, no `pages/api`.
-- Las llamadas a proveedores de IA viven **solo** en `lib/providers/`. Ningún componente
-  de `components/` ni `app/page.tsx` debe hacer `fetch` directo a OpenAI o NVIDIA — siempre
-  pasan por `app/api/**`.
-- Variables de entorno se leen **solo** en `lib/config.ts`, no dispersas en el código.
-- Nombres de modelo como *strings configurables* en `lib/config.ts`, no hardcodeados
-  dentro de cada provider — así una actualización de versión de modelo es un solo cambio.
-- Sin comentarios triviales; comentar solo decisiones no obvias (por qué, no qué).
+- TypeScript estricto; no `any` sin comentario que lo justifique.
+- App Router; Route Handlers en `app/api/**/route.ts`.
+- Las llamadas a proveedores de IA viven solo en `lib/` (providers/tts); los componentes nunca
+  llaman directo a NVIDIA/OpenAI/etc., siempre vía `app/api/**`.
+- Las variables de entorno se leen solo en `lib/config.ts`.
+- Modelos y voces como valores configurables en `lib/config.ts`, no hardcodeados en cada provider.
+- Comentarios solo para decisiones no obvias (el porqué).
 
 ## Variables de entorno (ver `.env.example`)
 
-**Necesarias ahora (stack híbrido gratuito):**
-- `NVIDIA_API_KEY` — https://build.nvidia.com (gratis, sin tarjeta)
-- `ASSEMBLYAI_API_KEY` — https://www.assemblyai.com/dashboard/signup (gratis ~5h/mes)
-- `ELEVENLABS_API_KEY` — https://elevenlabs.io/sign-up (gratis 10k chars/mes)
-- `APP_PASSWORD` — password compartida de acceso a la app
-- `SESSION_SECRET` — clave para firmar el token corto de sesión (genera con `openssl rand -hex 32`)
-- `SESSION_MAX_MINUTES` — default `5`
+- **Necesarias:** `NVIDIA_API_KEY`, `ASSEMBLYAI_API_KEY`, `APP_PASSWORD`, `SESSION_SECRET`
+  (`openssl rand -hex 32`), `ELEVENLABS_API_KEY` (la UI usa ElevenLabs en el modo `cascade`).
+- **Opcionales:** `SESSION_MAX_MINUTES` (def. 5), `NVIDIA_CHAT_MODEL`, `NVIDIA_TTS_API_KEY`,
+  `NVIDIA_TTS_ENDPOINT`, `ELEVENLABS_VOICE_ID`, `OPENAI_API_KEY` (+ modelos `OPENAI_*`),
+  `FISH_AUDIO_API_KEY`, `DEEPGRAM_API_KEY`, `CARTESIA_API_KEY`, `FAL_KEY` (+ voces/modelos por motor).
 
-**Opcionales (para el futuro):**
-- `OPENAI_API_KEY` — cuando tengas acceso, para modos Realtime y Cascade de OpenAI
-- `ELEVENLABS_VOICE_ID` — cambiar voz (default: voz femenina multilingual)
-- `NVIDIA_CHAT_MODEL` — cambiar modelo de razonamiento (default: `nvidia/nemotron-3.5-lightning-30b-a3b`)
-- `FISH_AUDIO_API_KEY`, `DEEPGRAM_API_KEY`, `CARTESIA_API_KEY`, `FAL_KEY` — solo si usas esos motores TTS
+## Ya respondido (no volver a preguntar)
 
-**Ninguna de estas keys debe exponerse al frontend.** Todas viven solo en el backend.
-
-## Preguntas ya respondidas (no las vuelvas a hacer)
-
-- ¿Login de usuarios? No, password compartida.
-- ¿Base de datos? No, sin persistencia de conversaciones.
-- ¿Un solo proveedor de IA? No, dos intercambiables (ver arriba).
-- ¿Memoria entre sesiones? No, cada sesión empieza en blanco.
-- ¿Dónde se hostea? Vercel (frontend + Route Handlers), sin servidor 24/7.
+¿Login? No, contraseña compartida · ¿Base de datos? No · ¿Memoria entre sesiones? No ·
+¿Un solo proveedor? No, intercambiables detrás de interfaces · ¿Hosting? Vercel, sin servidor 24/7.

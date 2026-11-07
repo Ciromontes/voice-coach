@@ -1,3 +1,5 @@
+> ⚠️ **Documento histórico.** Ya no es el plan vigente: lo reemplaza [ObjetivosNoviembre/](./ObjetivosNoviembre). Puede contradecir el código y el plan actual (p. ej. mezcla de idiomas por nivel, modelo y TTS).
+
 # Voice Coach - ROADMAP 2: Integración TTS Alternativo
 
 Plan de implementación para integrar proveedores de TTS gratuitos y resolver el problema de límite de créditos de ElevenLabs.

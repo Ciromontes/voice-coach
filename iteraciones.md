@@ -1,3 +1,5 @@
+> ⚠️ **Documento histórico.** Ya no es el plan vigente: lo reemplaza [ObjetivosNoviembre/](./ObjetivosNoviembre). Puede contradecir el código y el plan actual (p. ej. mezcla de idiomas por nivel, modelo y TTS).
+
 # Plan de Iteraciones — Voice Coach MVP
 
 ## Estado actual
