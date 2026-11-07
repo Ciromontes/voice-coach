@@ -16,6 +16,21 @@
   - Sin cuentas, sin guardar conversaciones en servidores, sin memoria entre sesiones.
   - Los motores de voz gratuitos que ya usamos se quedan.
   - Costo objetivo: **cercano a cero**. Cualquier mejora debe respetar eso.
+  - **No se rompe lo que ya funciona** (app en uso, varios motores de voz operativos) hasta tener
+    mediciones que justifiquen el cambio. *No validado* no significa *roto*.
+
+  ## Prioridades del proyecto
+
+  Cuando haya que elegir, este es el orden:
+
+  1. **Reducir la latencia.**
+  2. **Mejorar el coach conversacional** (niveles, brevedad, corrección natural, Texto Diario).
+  3. **"Hablar con apoyo".**
+  4. **Traducciones.**
+  5. **Descargas y extras** (`session.zip`, palabras nuevas, vocabulario guardado).
+
+  Una función de un número mayor no debe empeorar una de un número menor (p. ej. las traducciones no
+  pueden retrasar el audio).
 
   ## Cómo lo verá el usuario (la experiencia ideal)
 
@@ -40,7 +55,7 @@
   8. **Todo tiene traducción**, en todos los niveles: cada intervención de Sophia, cada
     ayuda visual y cada palabra nueva. Ver [Traducción en todo](#traducción-en-todo).
   9. **Botones útiles en cada intervención de Sophia:**
-    - 🌐 Mostrar/ocultar la **traducción** al español.
+    - 🌐 Mostrar/ocultar la **traducción** al idioma contrario de la conversación (al español si hablan en inglés).
     - ⬇️ **Descargar el audio** de esa respuesta.
     - 🆕 **"Enséñame 3 palabras nuevas"**: tres palabras tomadas de la conversación o del
       texto, cada una con su significado y un ejemplo de uso.
@@ -130,8 +145,9 @@
 
   ## Traducción en todo
 
-  Regla general: **todo lo que Sophia muestra tiene su traducción al español**, en todos los
-  niveles (A1, A2, B1, B2):
+  Regla general: **todo lo que Sophia muestra tiene su traducción al idioma contrario al de la
+  conversación** (conversación en inglés → traducción al español; conversación en español → traducción al
+  inglés), en todos los niveles (A1, A2, B1, B2):
 
   - lo que Sophia dice en cada turno,
   - las respuestas sugeridas y las pistas de "Hablar con apoyo",
@@ -147,18 +163,20 @@
 
   > **Idiomas (decidido, ajustado 2026-11-07):**
   >
-  > - **Idiomas soportados hoy:** inglés y español.
-  > - **El inglés es el idioma principal de aprendizaje** y el que Sophia usa **por defecto**.
-  > - Si el usuario **pide conversar en español**, Sophia puede hacerlo. No se bloquea ni se
-  >   redirige siempre al inglés.
+  > - **Idiomas soportados hoy:** inglés y español. **Por defecto: inglés** (idioma principal de aprendizaje).
+  > - **El idioma de la conversación puede cambiar según la preferencia explícita del usuario**, incluso a
+  >   mitad de sesión y en cualquier sentido ("Hablemos en español", "Háblame en inglés", "Explícamelo en
+  >   español"). Sophia **se adapta de forma natural**: no hay un "modo inglés" y un "modo español" que el
+  >   usuario tenga que activar y que lo encierre.
   > - **El nivel (A1–B2) regula la complejidad** (largo, vocabulario, tipo de pregunta) **en
   >   cualquiera de los dos idiomas**.
   > - El audio de un turno va en **un solo idioma** (el de la conversación en ese momento): no
   >   se mezclan idiomas dentro de una misma frase hablada.
-  > - **Ayudas y traducciones (en pantalla, no se leen):** con la conversación en inglés, las
-  >   ayudas van en inglés (*qué decir*) y debajo su traducción al español (*qué significa*). Con
-  >   la conversación en español, la traducción de apoyo va al inglés. Los detalles (selector vs.
-  >   petición hablada, qué se traduce en cada caso) se cierran en 1A/1B.
+  > - **Regla de traducción: siempre al idioma contrario de la conversación.** Inglés → español;
+  >   español → inglés. Se aplica igual a ayudas, vocabulario, palabras nuevas y resumen (en pantalla, no
+  >   se leen). Con la conversación en inglés las ayudas van en inglés (*qué decir*) y debajo su traducción
+  >   al español (*qué significa*). Detalle por cerrar en 1A/1B: cómo se detecta el cambio de idioma
+  >   (petición hablada, selector, o ambos).
 
   ## Descarga al finalizar la sesión
 

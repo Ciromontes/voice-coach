@@ -20,8 +20,8 @@ Revisado tras la auditoría técnica del 2026-11-07 (resumen de decisiones en el
 7. **"Hablar con apoyo" y la traducción son prioridad alta, pero se entregan en la Fase 1B**, después de
    los niveles (1A). **Sin streaming sí añaden algo de latencia**; el objetivo es que sea mínima y se mide
    (ver 1B). La eliminación total depende del streaming (2C), que es condicional.
-8. **Todo se traduce al español, en todos los niveles.** Lo que cambia por nivel es el valor por defecto
-   (abierto/plegado), no la disponibilidad.
+8. **Todo se traduce al idioma contrario al de la conversación, en todos los niveles** (inglés → español;
+   español → inglés). Lo que cambia por nivel es el valor por defecto (abierto/plegado), no la disponibilidad.
 9. **No construir infraestructura sin hipótesis que la justifique.** Si una pieza no tiene compuerta de
    validación en 1.0, no entra al plan cercano (ver Anexo B).
 10. **La app funciona hoy y la usan personas reales: no romper lo que funciona.** Se distingue entre
@@ -154,18 +154,22 @@ Solo si pasa su compuerta (no se crean antes)
 ### 1.4 Reglas por nivel (borrador; se calibra con `eval-coach`)
 
 > **Idiomas (decisión #2, resuelta y ajustada 2026-11-07):** idiomas soportados: **inglés y español**.
-> El **inglés es el idioma principal de aprendizaje y el valor por defecto**; si el usuario pide conversar
-> en español, Sophia puede hacerlo. **El nivel A1–B2 regula la complejidad en ambos idiomas.**
-> El audio de cada turno va en **un solo idioma**; la mezcla de idiomas dentro de una frase hablada queda
-> fuera del plan. Las ayudas de "Hablar con apoyo" se muestran en el idioma de la conversación (*qué decir*)
-> y **debajo de cada una, su traducción al otro idioma** (*qué significa*; en inglés → español, que es el
-> caso principal). Lo mismo con el vocabulario: `word = significado`.
+> **Por defecto, inglés** (idioma principal de aprendizaje). **El idioma de la conversación puede cambiar según la
+> preferencia explícita del usuario**, en cualquier momento y sentido ("Hablemos en español", "Háblame en
+> inglés", "Explícamelo en español"); Sophia se adapta de forma natural, **no hay "modos" que encierren al usuario**.
+> **El nivel A1–B2 regula la complejidad en ambos idiomas.** El audio de cada turno va en **un solo idioma**; la
+> mezcla de idiomas dentro de una frase hablada queda fuera del plan.
 >
-> Implicaciones técnicas (a cerrar en 1A/1B): el idioma de la conversación debe ser un **dato explícito**
-> (ajuste de sesión o idioma declarado por el modelo para ese turno) que elige la **voz**; no se debe depender
-> de la heurística `detectLanguage` para decidirlo. El idioma del **ASR** se mantiene con detección
-> automática. Mecanismo para pasar a español (selector vs. petición hablada) y qué traducción se muestra cuando
-> la conversación es en español: decisión de 1A.
+> **Regla de traducción (decisión #9): siempre al idioma contrario de la conversación.** Inglés → español;
+> español → inglés. Las ayudas de "Hablar con apoyo" se muestran en el idioma de la conversación (*qué decir*) y
+> **debajo de cada una, su traducción al idioma contrario** (*qué significa*). Lo mismo con el vocabulario:
+> `word = significado`. Los nombres de campo `say_es` etc. son provisionales: deben pasar a un nombre neutro
+> (p. ej. `say_tr`) porque la traducción ya no es siempre al español.
+>
+> Implicaciones técnicas (a cerrar en 1A/1B): el idioma de la conversación debe ser un **dato explícito por turno**
+> (idioma declarado por el modelo o fijado por la preferencia del usuario) que elige la **voz** y el sentido de la
+> traducción; no se debe depender de la heurística `detectLanguage`. El idioma del **ASR** se mantiene con detección
+> automática. Pendiente en 1A: cómo se detecta el cambio (petición hablada, selector, o ambos).
 
 | Nivel | Palabras habladas por turno | Estilo |
 |---|---|---|
@@ -403,14 +407,14 @@ capa `lib/pipeline/*` con varios proveedores (solo si H4/H5/H7 lo justifican).
 | # | Decisión | Opciones | Antes de |
 |---|---|---|---|
 | 1 | **TTS por defecto** | Se decide con datos en 0B (latencia, calidad, estabilidad). **No se elimina ningún motor.** *(Magpie solo entra si pasa H9.)* | 1A |
-| 2 | **Idioma que se practica** | ✅ **Resuelta (ajustada 2026-11-07): idiomas soportados inglés y español; inglés por defecto; Sophia habla español si el usuario lo pide; el nivel aplica igual.** Mecanismo exacto en 1A | — |
+| 2 | **Idioma que se practica** | ✅ **Resuelta (ajustada 2026-11-07): inglés y español soportados; inglés por defecto; el idioma de la conversación cambia según la preferencia explícita del usuario (Sophia se adapta, sin "modos"); el nivel aplica igual.** Mecanismo de detección del cambio en 1A | — |
 | 3 | Nivel recordado en el dispositivo | `localStorage` (recomendado) · preguntar siempre | 1A |
 | 4 | Etiquetas por usuario | No (hoy) | Backlog |
 | 5 | Términos de datos del nivel gratuito de Gemini | Aceptar / Gemini solo para pruebas | 2B |
 | 6 | Historial de vocabulario en el dispositivo | Sí (`localStorage`) / No | 3 |
 | 7 | Descarga | ✅ **Resuelta: `session.zip`** | — |
 | 8 | "Hablar con apoyo" activado por defecto | Activado en A1/A2, desactivado en B1/B2 (recomendado) | 1B |
-| 9 | Traducción | ✅ **Resuelta: siempre al español, en todos los niveles** | — |
+| 9 | Traducción | ✅ **Resuelta (ajustada 2026-11-07): siempre al idioma contrario de la conversación (inglés → español; español → inglés), en todos los niveles** | — |
 | 10 | Formato de la respuesta del LLM | *Ya no es decisión tuya:* se decide con el PoC de H3 en 1B (variante A, B o plan C) | 1B |
 | 11 | **Rotación de la clave de AssemblyAI y de `APP_PASSWORD`** | ⏸️ **Pospuesta por el usuario.** Riesgo aceptado: están en texto plano en `.claude/settings.local.json` (ya ignorado por Git, nunca commiteado). Rotar **antes** de compartir el equipo o el repositorio, o si ese archivo llegara a un commit | Antes de compartir |
 | 12 | Rate limit / fuerza bruta | Reglas del firewall de Vercel · contraseña larga y aceptar el riesgo | 0A |
