@@ -12,12 +12,6 @@ export function detectLanguage(text: string): 'en' | 'es' {
   const spanishMatches = (text.match(spanishWords) || []).length;
   const englishMatches = (text.match(englishWords) || []).length;
 
-  console.log('[language-detector]', {
-    text: text.substring(0, 50),
-    spanish: spanishMatches,
-    english: englishMatches,
-    detected: spanishMatches > englishMatches ? 'es' : 'en',
-  });
 
   return spanishMatches > englishMatches ? 'es' : 'en';
 }

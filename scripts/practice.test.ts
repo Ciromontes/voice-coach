@@ -69,3 +69,10 @@ test('translation stays available with disabled suggestions or broken JSON', asy
     assert.equal(respond.mock.callCount(), suggest ? 3 : 1);
   }
 });
+
+test('maps explicitly named languages and rejects duplicate replies', () => {
+  const data = { fullTranslation: '¿Cómo ayudas?', replyEnglish: 'I listen.', replySpanish: 'Escucho.' };
+  assert.equal(parseHint(JSON.stringify(data)).answer, 'I listen.');
+  assert.equal(parseHint(JSON.stringify(data), true).answer, 'Escucho.');
+  assert.throws(() => parseHint(JSON.stringify({ ...data, replyEnglish: 'Escucho.' })));
+});

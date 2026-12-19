@@ -24,6 +24,7 @@ for (const suggest of [true, false]) {
   assert.ok(result.questionEs?.includes('?'));
   assert.match(result.questionEs, /paciencia/i);
   assert.equal(Boolean(result.answer && result.answerEs), suggest);
+  if (suggest) assert.notEqual(result.answer, result.answerEs);
   console.log({ suggest, ms: Date.now() - start, translation: result.questionEs,
     example: result.answer, meaning: result.answerEs });
 }

@@ -1,3 +1,4 @@
+import { detectLanguage } from '@/lib/language-detector';
 import { COACH_SYSTEM_PROMPT } from '@/lib/config';
 import { guide, difficulty, tutor, translator, cleanText, parseHint } from '@/lib/practice';
 import { NextRequest, NextResponse } from 'next/server';
@@ -71,9 +72,10 @@ export async function POST(req: NextRequest) {
         const question = messages.at(-1)!.content.slice(0, 2400);
         const input: ChatMessage[] = [{ role: 'user', content: JSON.stringify(question) }];
         if (body.suggest !== false) {
-          const result = await provider.respond(input, tutor + ' ' + (body.level === 'Auto' ? 'Match the question level in one simple sentence, at most 12 words.' : level));
+          const spanish = question.includes('¿') || detectLanguage(question) === 'es';
+          const result = await provider.respond(input, tutor(spanish) + ' ' + (body.level === 'Auto' ? 'Match the question level in one simple sentence, at most 12 words.' : level));
           try {
-            return NextResponse.json(parseHint(result));
+            return NextResponse.json(parseHint(result, spanish));
           } catch {
             console.warn('[hint] Invalid format, requesting translation only');
           }
