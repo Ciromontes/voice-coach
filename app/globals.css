@@ -54,3 +54,12 @@ main {
 .turn-help p { color: #d1e2f6; }
 .turn-help strong { color: white; }
 .turn-help summary { font-weight: 600; }
+
+.language-pair {
+  margin: .5rem 0 .9rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.language-pair [lang="en"] { color: #f7faff; font-weight: 600; }
+.language-pair [lang="es"] { color: #a8cfdf; margin-top: .12rem; font-weight: 400; }
+.language-pair:last-child { margin-bottom: .2rem; }

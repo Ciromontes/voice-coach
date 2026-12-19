@@ -1,6 +1,6 @@
-import { detectLanguage } from '@/lib/language-detector';
+import { bilingualHelp } from '@/lib/bilingual';
 import { COACH_SYSTEM_PROMPT } from '@/lib/config';
-import { guide, difficulty, tutor, translator, cleanText, parseHint } from '@/lib/practice';
+import { guide, difficulty, cleanText } from '@/lib/practice';
 import { NextRequest, NextResponse } from 'next/server';
 import { getCascadeProvider } from '@/lib/providers';
 import { verifySessionToken } from '@/lib/session-token';
@@ -70,19 +70,12 @@ export async function POST(req: NextRequest) {
           return NextResponse.json({ error: 'missing_question' }, { status: 400 });
         }
         const question = messages.at(-1)!.content.slice(0, 2400);
-        const input: ChatMessage[] = [{ role: 'user', content: question }];
-        if (body.suggest !== false) {
-          const spanish = question.includes('¿') || detectLanguage(question) === 'es';
-          const result = await provider.respond(input, tutor(spanish) + ' ' + (body.level === 'Auto' ? 'Match the question level in one simple sentence, at most 12 words.' : level));
-          try {
-            return NextResponse.json(parseHint(result, spanish));
-          } catch {
-            console.warn('[hint] Invalid format, requesting translation only');
-          }
-        }
-        const questionEs = cleanText(await provider.respond(input, translator)).replace(/^"(.+)"$/, '$1');
-        if (!questionEs) return NextResponse.json({ error: 'translation_empty' }, { status: 502 });
-        return NextResponse.json({ questionEs });
+        const replyLevel = body.retry === true
+          ? 'Write a new example. replyEnglish must start with I and be entirely in English. replySpanish must be its Spanish translation. Exactly one sentence each.'
+          : body.level === 'Auto'
+          ? 'Match the level of the question. Give one or two natural sentences.'
+          : level;
+        return NextResponse.json(await bilingualHelp(provider, question, body.suggest !== false, replyLevel));
       }
       const instructions = body.level ? [COACH_SYSTEM_PROMPT, guide, level].join('\n') : COACH_SYSTEM_PROMPT;
       const text = cleanText(await provider.respond(messages, instructions));

@@ -1,3 +1,4 @@
+import type { Pair } from '@/lib/bilingual';
 import type { ProviderId } from '@/lib/providers/types';
 
 export type { ProviderId };
@@ -9,8 +10,8 @@ export interface SubtitleEntry {
   isFinal: boolean;
   help?: {
     questionEs?: string;
-    answer?: string;
-    answerEs?: string;
+    coach?: Pair[];
+    answers?: Pair[];
     loading?: boolean;
     failed?: boolean;
   };

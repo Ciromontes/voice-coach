@@ -44,7 +44,10 @@ test('authorized hints use session provider without requesting speech', async t 
   assert.equal((await request('', 'assistant')).status, 401);
   assert.equal((await request(token, 'user')).status, 400);
   assert.equal((await request(token, 'system')).status, 400);
-  assert.deepEqual(await (await request(token, 'assistant')).json(), hint);
+  assert.deepEqual(await (await request(token, 'assistant')).json(), {
+    ...hint, coach: [{ en: 'How are you?', es: hint.questionEs }],
+    answers: [{ en: hint.answer, es: hint.answerEs }],
+  });
   assert.equal(respond.mock.callCount(), 1);
   assert.equal(speak.mock.callCount(), 0);
 });
@@ -65,7 +68,7 @@ test('translation stays available with disabled suggestions or broken JSON', asy
       body: JSON.stringify({ sessionToken: signSessionToken('nvidia-cascade', 5),
         step: 'hint', suggest, messages: [{ role: 'assistant', content: 'How are you?' }] }),
     }));
-    assert.deepEqual(await response.json(), { questionEs: '¿Cómo estás?' });
+    assert.deepEqual(await response.json(), { questionEs: '¿Cómo estás?', coach: [{ en: 'How are you?', es: '¿Cómo estás?' }] });
     assert.equal(respond.mock.callCount(), suggest ? 3 : 1);
   }
 });
@@ -75,4 +78,20 @@ test('maps explicitly named languages and rejects duplicate replies', () => {
   assert.equal(parseHint(JSON.stringify(data)).answer, 'I listen.');
   assert.equal(parseHint(JSON.stringify(data), true).answer, 'Escucho.');
   assert.throws(() => parseHint(JSON.stringify({ ...data, replyEnglish: 'Escucho.' })));
+});
+
+import { replyPairs, sentences } from '../lib/bilingual';
+
+test('rejects Spanish paraphrases in the English slot even with Markdown', () => {
+  assert.throws(() => replyPairs('**No, compartiendo aprendo.**', 'No, al compartir aprendo.'));
+  assert.throws(() => replyPairs('I learn. Yo comparto.', 'Aprendo. Yo también comparto.'));
+  assert.throws(() => replyPairs('I learn. I share.', 'Aprendo y comparto.'));
+});
+
+test('keeps every English sentence next to its Spanish translation', () => {
+  assert.deepEqual(replyPairs('**I share my notes.** I learn too.', 'Comparto mis notas. También aprendo.'), [
+    { en: 'I share my notes.', es: 'Comparto mis notas.' },
+    { en: 'I learn too.', es: 'También aprendo.' },
+  ]);
+  assert.equal(sentences("That's great!\n\nHow do you share?").length, 2);
 });

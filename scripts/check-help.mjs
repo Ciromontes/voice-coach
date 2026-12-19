@@ -24,7 +24,13 @@ for (const suggest of [true, false]) {
   assert.ok(result.questionEs?.includes('?'));
   assert.match(result.questionEs, /paciencia/i);
   assert.equal(Boolean(result.answer && result.answerEs), suggest);
-  if (suggest) assert.notEqual(result.answer, result.answerEs);
+  assert.equal(result.coach.length, 2);
+  assert.ok(result.coach.every(pair => pair.en && pair.es));
+  if (suggest) {
+    assert.notEqual(result.answer, result.answerEs);
+    assert.ok(result.answers?.length);
+    assert.ok(result.answers.every(pair => pair.en && pair.es));
+  } else assert.equal(result.answers, undefined);
   console.log({ suggest, ms: Date.now() - start, translation: result.questionEs,
     example: result.answer, meaning: result.answerEs });
 }

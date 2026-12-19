@@ -1,6 +1,6 @@
 'use client';
 
-import PracticeHelp from './PracticeHelp';
+import PracticeHelp, { BilingualLines } from './PracticeHelp';
 import { useState, useRef, useEffect } from 'react';
 import type { SubtitleEntry } from '@/types/session';
 
@@ -50,12 +50,12 @@ export default function Subtitles({ entries, suggest, retry }: Props) {
             <div style={{ fontSize: '0.75rem', color: '#666', marginBottom: '0.25rem' }}>
               {entry.timestamp !== undefined && formatTimestamp(entry.timestamp)}
             </div>
-            <p style={{ margin: 0, fontWeight: entry.speaker === 'coach' ? 'normal' : 'bold' }}>
+            <div style={{ margin: 0, fontWeight: entry.speaker === 'coach' ? 'normal' : 'bold' }}>
               <span style={{ color: entry.speaker === 'user' ? '#0066cc' : '#c70' }}>
                 {entry.speaker === 'user' ? 'Tú: ' : 'Coach: '}
               </span>
-              {entry.text}
-            </p>
+              {entry.help?.coach?.length ? <BilingualLines pairs={entry.help.coach} /> : entry.text}
+            </div>
             {entry.speaker === 'coach' && <PracticeHelp entry={entry} suggest={suggest} retry={retry} />}
           </div>
           {entry.speaker === 'coach' && entry.audioUrl && (

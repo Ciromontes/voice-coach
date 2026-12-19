@@ -116,7 +116,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
     const update = (help: SubtitleEntry['help']) => setSubtitles(previous =>
       previous.map(item => item.id === entry.id ? { ...item, help } : item));
     update({ ...entry.help, loading: true, failed: false });
-    let translation = entry.help?.questionEs;
+    let translation = entry.help;
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const response = await fetch('/api/cascade', {
@@ -124,7 +124,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
           headers: { 'Content-Type': 'application/json' },
           signal: AbortSignal.timeout(45000),
           body: JSON.stringify({
-            step: 'hint', sessionToken, level: levelRef.current, suggest,
+            step: 'hint', sessionToken, level: levelRef.current, suggest, retry: attempt > 0,
             messages: [{ role: 'assistant', content: entry.text }],
           }),
         });
@@ -132,18 +132,18 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
         if (!response.ok) throw Error();
         const data = await response.json();
         if (!data.questionEs) throw Error();
-        translation = data.questionEs;
-        if (!suggest || (data.answer && data.answerEs)) {
+        translation = data;
+        if (!suggest || data.answers?.length) {
           update(data);
           return;
         }
-        update({ questionEs: translation, loading: true });
+        update({ ...translation, loading: true });
       } catch {
         // Retry once without blocking the next spoken turn.
       }
       if (sessionTokenRef.current !== sessionToken) break;
     }
-    update({ questionEs: translation, failed: true });
+    update({ ...translation, loading: false, failed: true });
   }, [suggest]);
 
   const showCoach = useCallback((text: string) => {
@@ -380,7 +380,9 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
 
   const copyConversation = useCallback(() => {
     const text = subtitles
-      .map((s) => `${s.speaker === 'user' ? 'Tú' : 'Coach'}: ${s.text}`)
+      .map((s) => s.help?.coach?.length
+          ? 'Coach: ' + s.help.coach.map(pair => pair.en + '\n' + pair.es).join('\n\n')
+          : `${s.speaker === 'user' ? 'Tú' : 'Coach'}: ${s.text}`)
       .join('\n\n');
     navigator.clipboard.writeText(text);
     alert('Conversación copiada al portapapeles');
