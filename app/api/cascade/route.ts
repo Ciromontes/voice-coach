@@ -71,14 +71,14 @@ export async function POST(req: NextRequest) {
         const question = messages.at(-1)!.content.slice(0, 2400);
         const input: ChatMessage[] = [{ role: 'user', content: JSON.stringify(question) }];
         if (body.suggest !== false) {
-          const result = await provider.respond(input, tutor + ' ' + level);
+          const result = await provider.respond(input, tutor + ' ' + (body.level === 'Auto' ? 'Match the question level in one simple sentence, at most 12 words.' : level));
           try {
             return NextResponse.json(parseHint(result));
           } catch {
             console.warn('[hint] Invalid format, requesting translation only');
           }
         }
-        const questionEs = cleanText(await provider.respond(input, translator));
+        const questionEs = cleanText(await provider.respond(input, translator)).replace(/^"(.+)"$/, '$1');
         if (!questionEs) return NextResponse.json({ error: 'translation_empty' }, { status: 502 });
         return NextResponse.json({ questionEs });
       }

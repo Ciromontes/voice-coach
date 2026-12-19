@@ -22,6 +22,7 @@ for (const suggest of [true, false]) {
     messages: [{ role: 'assistant', content: 'Patience helps learners feel safe. How do you help a new student?' }],
   });
   assert.ok(result.questionEs?.includes('?'));
+  assert.match(result.questionEs, /paciencia/i);
   assert.equal(Boolean(result.answer && result.answerEs), suggest);
   console.log({ suggest, ms: Date.now() - start, translation: result.questionEs,
     example: result.answer, meaning: result.answerEs });

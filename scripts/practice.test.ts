@@ -6,6 +6,7 @@ test('accepts bilingual responses and strips code fences', () => {
   const hint = { questionEs: '¿Por qué?', answer: 'It helps me.', answerEs: 'Me ayuda.' };
   const json = JSON.stringify(hint);
   assert.deepEqual(parseHint(json), hint);
+  assert.deepEqual(parseHint(json.replace('questionEs', 'fullTranslation')), hint);
   assert.deepEqual(parseHint('\x60\x60\x60json\n' + json + '\n\x60\x60\x60'), hint);
 });
 
