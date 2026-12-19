@@ -1,5 +1,5 @@
 import { COACH_SYSTEM_PROMPT } from '@/lib/config';
-import { guide, difficulty, tutor, parseHint } from '@/lib/practice';
+import { guide, difficulty, tutor, translator, cleanText, parseHint } from '@/lib/practice';
 import { NextRequest, NextResponse } from 'next/server';
 import { getCascadeProvider } from '@/lib/providers';
 import { verifySessionToken } from '@/lib/session-token';
@@ -68,12 +68,23 @@ export async function POST(req: NextRequest) {
         if (messages.at(-1)?.role !== 'assistant') {
           return NextResponse.json({ error: 'missing_question' }, { status: 400 });
         }
-        const context = messages.slice(-6).map(m => ({ role: m.role, content: m.content.slice(0, 1600) }));
-        const result = await provider.respond([{ role: 'user', content: JSON.stringify(context) }], tutor + ' ' + level);
-        return NextResponse.json(parseHint(result));
+        const question = messages.at(-1)!.content.slice(0, 2400);
+        const input: ChatMessage[] = [{ role: 'user', content: JSON.stringify(question) }];
+        if (body.suggest !== false) {
+          const result = await provider.respond(input, tutor + ' ' + level);
+          try {
+            return NextResponse.json(parseHint(result));
+          } catch {
+            console.warn('[hint] Invalid format, requesting translation only');
+          }
+        }
+        const questionEs = cleanText(await provider.respond(input, translator));
+        if (!questionEs) return NextResponse.json({ error: 'translation_empty' }, { status: 502 });
+        return NextResponse.json({ questionEs });
       }
       const instructions = body.level ? [COACH_SYSTEM_PROMPT, guide, level].join('\n') : COACH_SYSTEM_PROMPT;
-      const text = await provider.respond(messages, instructions);
+      const text = cleanText(await provider.respond(messages, instructions));
+      if (!text) return NextResponse.json({ error: 'empty_response' }, { status: 502 });
       return NextResponse.json({ text });
     }
 

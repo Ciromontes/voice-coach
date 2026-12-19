@@ -47,3 +47,24 @@ test('authorized hints use session provider without requesting speech', async t 
   assert.equal(respond.mock.callCount(), 1);
   assert.equal(speak.mock.callCount(), 0);
 });
+
+test('handles reasoning and extra text outside JSON', () => {
+  const hint = { questionEs: '¿Por qué?', answer: 'It helps.', answerEs: 'Ayuda.' };
+  assert.deepEqual(parseHint('<think>{}</think> Output: ' + JSON.stringify(hint)), hint);
+});
+
+test('translation stays available with disabled suggestions or broken JSON', async t => {
+  t.mock.method(config.auth, 'sessionSecret', () => 'local-test-only');
+  const provider = getCascadeProvider('nvidia-cascade');
+  const respond = t.mock.method(provider, 'respond', async (_messages: unknown, instructions: string) =>
+    instructions.includes('Return ONLY JSON') ? 'invalid' : '¿Cómo estás?');
+  for (const suggest of [false, true]) {
+    const response = await POST(new NextRequest('http://localhost/api/cascade', {
+      method: 'POST',
+      body: JSON.stringify({ sessionToken: signSessionToken('nvidia-cascade', 5),
+        step: 'hint', suggest, messages: [{ role: 'assistant', content: 'How are you?' }] }),
+    }));
+    assert.deepEqual(await response.json(), { questionEs: '¿Cómo estás?' });
+    assert.equal(respond.mock.callCount(), suggest ? 3 : 1);
+  }
+});

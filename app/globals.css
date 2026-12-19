@@ -49,3 +49,8 @@ main {
 }
 .practice :is(details, p) { width: 100%; margin: .3rem 0; line-height: 1.5; }
 .practice summary { color: #a3ebdc; cursor: pointer; }
+
+.turn-help { margin: .45rem 0; padding: .7rem .9rem; gap: .35rem; }
+.turn-help p { color: #d1e2f6; }
+.turn-help strong { color: white; }
+.turn-help summary { font-weight: 600; }

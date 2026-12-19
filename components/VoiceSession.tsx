@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { levels, type Level } from '@/lib/practice';
-import PracticeHelp from './PracticeHelp';
 import { AudioCapture, type RecordingState } from '@/lib/audio-capture';
 import ProviderSelector from './ProviderSelector';
 import TTSSelector from './TTSSelector';
@@ -22,6 +21,10 @@ type SessionState = 'idle' | 'connecting' | 'active' | 'ended';
 type FeedbackStatus = 'idle' | 'loading' | 'ready' | 'empty' | 'error';
 
 export default function VoiceSession({ password, provider, onProviderChange }: Props) {
+  const [suggest, setSuggest] = useState(true);
+  useEffect(() => {
+    try { setSuggest(localStorage.getItem('voiceCoach.suggest') !== 'off'); } catch {}
+  }, []);
   const [level, setLevel] = useState<Level>('Auto');
   const levelRef = useRef(level);
   levelRef.current = level;
@@ -107,6 +110,51 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
     return audioUrl;
   }, []);
 
+  const requestHelp = useCallback(async (entry: SubtitleEntry) => {
+    const sessionToken = sessionTokenRef.current;
+    if (!sessionToken) return;
+    const update = (help: SubtitleEntry['help']) => setSubtitles(previous =>
+      previous.map(item => item.id === entry.id ? { ...item, help } : item));
+    update({ ...entry.help, loading: true, failed: false });
+    let translation = entry.help?.questionEs;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const response = await fetch('/api/cascade', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: AbortSignal.timeout(45000),
+          body: JSON.stringify({
+            step: 'hint', sessionToken, level: levelRef.current, suggest,
+            messages: [{ role: 'assistant', content: entry.text }],
+          }),
+        });
+        if ([400, 401, 429].includes(response.status)) break;
+        if (!response.ok) throw Error();
+        const data = await response.json();
+        if (!data.questionEs) throw Error();
+        translation = data.questionEs;
+        if (!suggest || (data.answer && data.answerEs)) {
+          update(data);
+          return;
+        }
+        update({ questionEs: translation, loading: true });
+      } catch {
+        // Retry once without blocking the next spoken turn.
+      }
+      if (sessionTokenRef.current !== sessionToken) break;
+    }
+    update({ questionEs: translation, failed: true });
+  }, [suggest]);
+
+  const showCoach = useCallback((text: string) => {
+    const entry: SubtitleEntry = {
+      id: 'coach-' + Date.now(), speaker: 'coach', text, isFinal: true, timestamp: elapsedMs(),
+    };
+    setSubtitles(previous => [...previous, entry]);
+    void requestHelp(entry);
+    return entry.id;
+  }, [requestHelp]);
+
   const handleAudioBlob = useCallback(async (blob: Blob, mimeType: string) => {
     if (!sessionTokenRef.current) return;
 
@@ -190,8 +238,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
 
       messagesRef.current.push({ role: 'assistant', content: coachText });
 
-      const id = 'coach-' + Date.now();
-      setSubtitles(prev => [...prev, { id, speaker: 'coach', text: coachText, isFinal: true, timestamp: elapsedMs() }]);
+      const id = showCoach(coachText);
       const t5 = performance.now();
       const engine = ttsProviderRef.current;
       console.log('[VoiceSession] Generando audio del coach...', { ttsProvider: engine });
@@ -213,7 +260,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       setError(err instanceof Error ? err.message : 'error_procesando_audio');
       setRecordingState('idle');
     }
-  }, [playCoachAudio, synthesizeCoachAudio]);
+  }, [playCoachAudio, synthesizeCoachAudio, showCoach]);
 
   const startSession = useCallback(async () => {
     setState('connecting');
@@ -379,8 +426,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       if (token !== sessionTokenRef.current) return;
       messagesRef.current.push({ role: 'assistant', content: coachText });
 
-      const id = 'coach-' + Date.now();
-      setSubtitles(prev => [...prev, { id, speaker: 'coach', text: coachText, isFinal: true, timestamp: elapsedMs() }]);
+      const id = showCoach(coachText);
       try {
         const audioBlob = await synthesizeCoachAudio(coachText);
         if (token !== sessionTokenRef.current) return;
@@ -399,7 +445,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       setError(err instanceof Error ? err.message : 'error_enviando_texto');
       setRecordingState('idle');
     }
-  }, [pastedText, playCoachAudio, synthesizeCoachAudio]);
+  }, [pastedText, playCoachAudio, synthesizeCoachAudio, showCoach]);
 
   useEffect(() => {
     return () => {
@@ -430,6 +476,15 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
               {levels.map(l => <option key={l} value={l}>{l === 'Auto' ? 'Automática · desde A1' : l}</option>)}
             </select>
           </label>
+          <label className="practice">
+            <input type="checkbox" checked={!suggest} onChange={event => {
+              const enabled = !event.target.checked;
+              setSuggest(enabled);
+              try { localStorage.setItem('voiceCoach.suggest', enabled ? 'on' : 'off'); } catch {}
+            }} />
+            No sugerir opciones de respuesta
+            <small>La traducción seguirá visible.</small>
+          </label>
           <button onClick={startSession}>Iniciar sesión de práctica</button>
         </>
       )}
@@ -451,11 +506,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
           </div>
 
           <div style={{ flex: 1, overflowY: 'auto', padding: '1rem' }}>
-            <Subtitles entries={subtitles} />
-            {sessionTokenRef.current && subtitles.at(-1)?.speaker === 'coach' && (
-              <PracticeHelp key={subtitles.at(-1)?.id} token={sessionTokenRef.current}
-                level={level} messages={messagesRef.current.slice(-6)} />
-            )}
+            <Subtitles entries={subtitles} suggest={suggest} retry={requestHelp} />
           </div>
 
           {pastedText.length > 0 || recordingState === 'idle' ? (
@@ -549,7 +600,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
           {subtitles.length > 0 && (
             <>
               <h3>Tu conversación:</h3>
-              <Subtitles entries={subtitles} />
+              <Subtitles entries={subtitles} suggest={suggest} />
               <button onClick={copyConversation} style={{ marginRight: '0.5rem' }}>
                 📋 Copiar conversación
               </button>
