@@ -83,6 +83,7 @@ test('maps explicitly named languages and rejects duplicate replies', () => {
 import { replyPairs, sentences } from '../lib/bilingual';
 
 test('rejects Spanish paraphrases in the English slot even with Markdown', () => {
+  assert.throws(() => replyPairs('How do you help?', '¿Cómo ayudas?'));
   assert.throws(() => replyPairs('**No, compartiendo aprendo.**', 'No, al compartir aprendo.'));
   assert.throws(() => replyPairs('I learn. Yo comparto.', 'Aprendo. Yo también comparto.'));
   assert.throws(() => replyPairs('I learn. I share.', 'Aprendo y comparto.'));

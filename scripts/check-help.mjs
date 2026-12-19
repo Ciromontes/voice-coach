@@ -17,10 +17,12 @@ const { sessionToken } = await post('session', {
 });
 for (const suggest of [true, false]) {
   const start = Date.now();
-  const result = await post('cascade', {
+  const request = {
     sessionToken, step: 'hint', level: 'A2', suggest,
     messages: [{ role: 'assistant', content: 'Patience helps learners feel safe. How do you help a new student?' }],
-  });
+  };
+  let result = await post('cascade', request);
+  if (suggest && !result.answers?.length) result = await post('cascade', { ...request, retry: true });
   assert.ok(result.questionEs?.includes('?'));
   assert.match(result.questionEs, /paciencia/i);
   assert.equal(Boolean(result.answer && result.answerEs), suggest);
