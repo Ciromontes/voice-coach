@@ -70,7 +70,7 @@ export async function POST(req: NextRequest) {
           return NextResponse.json({ error: 'missing_question' }, { status: 400 });
         }
         const question = messages.at(-1)!.content.slice(0, 2400);
-        const input: ChatMessage[] = [{ role: 'user', content: JSON.stringify(question) }];
+        const input: ChatMessage[] = [{ role: 'user', content: question }];
         if (body.suggest !== false) {
           const spanish = question.includes('¿') || detectLanguage(question) === 'es';
           const result = await provider.respond(input, tutor(spanish) + ' ' + (body.level === 'Auto' ? 'Match the question level in one simple sentence, at most 12 words.' : level));

@@ -93,6 +93,7 @@ export const nvidiaCascadeProvider: CascadeProvider = {
     // NVIDIA NIM - DeepSeek V4 Flash (confirmado compatible con formato OpenAI)
     const requestBody = {
       model: config.nvidia.chatModel,
+      ...(instructions.startsWith('Return ONLY JSON.') ? { temperature: 0.15 } : {}),
       ...(config.nvidia.chatModel === 'nvidia/nemotron-3.5-lightning-30b-a3b'
         ? { chat_template_kwargs: { enable_thinking: false } }
         : {}),
