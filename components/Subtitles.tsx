@@ -21,7 +21,11 @@ export default function Subtitles({ entries, suggest, retry }: Props) {
   const list = useRef<HTMLDivElement>(null);
   const lastTranslation = entries.at(-1)?.help?.questionEs;
   useEffect(() => {
-    if (retry && list.current) list.current.scrollTop = list.current.scrollHeight;
+    const panel = list.current;
+    const latest = panel?.lastElementChild;
+    if (!retry || !panel || !latest) return;
+    // Long turns should start at their first sentence, not at their last line.
+    panel.scrollTop += latest.getBoundingClientRect().top - panel.getBoundingClientRect().top - 12;
   }, [entries.length, retry, lastTranslation]);
   const [playingId, setPlayingId] = useState<string | null>(null);
 
@@ -34,47 +38,29 @@ export default function Subtitles({ entries, suggest, retry }: Props) {
   };
 
   return (
-    <div ref={list} aria-live="polite" style={{ minHeight: '8rem', maxHeight: '60vh', overflowY: 'auto' }}>
+    <div ref={list} aria-live="polite" className="transcript">
       {entries.map((entry) => (
         <div
           key={entry.id}
-          style={{
-            opacity: entry.isFinal ? 1 : 0.6,
-            marginBottom: '0.75rem',
-            display: 'flex',
-            alignItems: 'flex-start',
-            gap: '0.5rem',
-          }}
+          className="turn"
+          style={{ opacity: entry.isFinal ? 1 : 0.6 }}
         >
-          <div style={{ flex: 1 }}>
-            <div style={{ fontSize: '0.75rem', color: '#666', marginBottom: '0.25rem' }}>
-              {entry.timestamp !== undefined && formatTimestamp(entry.timestamp)}
-            </div>
-            <div style={{ margin: 0, fontWeight: entry.speaker === 'coach' ? 'normal' : 'bold' }}>
-              <span style={{ color: entry.speaker === 'user' ? '#0066cc' : '#c70' }}>
-                {entry.speaker === 'user' ? 'Tú: ' : 'Coach: '}
-              </span>
-              {entry.help?.coach?.length ? <BilingualLines pairs={entry.help.coach} /> : entry.text}
-            </div>
-            {entry.speaker === 'coach' && <PracticeHelp entry={entry} suggest={suggest} retry={retry} />}
+          <div className="turn-heading">
+            <strong>{entry.speaker === 'user' ? 'Tú' : 'Coach'}</strong>
+            {entry.timestamp !== undefined && formatTimestamp(entry.timestamp)}
+            {entry.speaker === 'coach' && entry.audioUrl && (
+              <button
+                onClick={() => playAudio(entry.audioUrl!, entry.id)}
+                disabled={playingId === entry.id}
+                aria-label="Reproducir nuevamente"
+                title="Reproducir nuevamente"
+              >
+                {playingId === entry.id ? '♫' : '▶'}
+              </button>
+            )}
           </div>
-          {entry.speaker === 'coach' && entry.audioUrl && (
-            <button
-              onClick={() => playAudio(entry.audioUrl!, entry.id)}
-              disabled={playingId === entry.id}
-              style={{
-                background: 'none',
-                border: 'none',
-                cursor: playingId === entry.id ? 'default' : 'pointer',
-                fontSize: '1.2rem',
-                padding: '0.25rem',
-                opacity: playingId === entry.id ? 0.5 : 1,
-              }}
-              title="Reproducir nuevamente"
-            >
-              {playingId === entry.id ? '🔊' : '▶️'}
-            </button>
-          )}
+          {entry.help?.coach?.length ? <BilingualLines pairs={entry.help.coach} /> : entry.text}
+          {entry.speaker === 'coach' && <PracticeHelp entry={entry} suggest={suggest} retry={retry} />}
         </div>
       ))}
     </div>

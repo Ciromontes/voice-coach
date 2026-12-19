@@ -8,6 +8,7 @@ import TTSSelector from './TTSSelector';
 import SessionTimer from './SessionTimer';
 import Subtitles from './Subtitles';
 import SessionFeedback from './SessionFeedback';
+import { TTS_ENGINE_OPTIONS } from '@/types/session';
 import type { LanguageReview, ProviderId, SubtitleEntry, TTSEngineId } from '@/types/session';
 import type { ChatMessage } from '@/lib/providers/types';
 
@@ -32,9 +33,15 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
   const [recordingState, setRecordingState] = useState<RecordingState>('idle');
   const [subtitles, setSubtitles] = useState<SubtitleEntry[]>([]);
   const [pastedText, setPastedText] = useState('');
+  const [editorOpen, setEditorOpen] = useState(false);
+  const firstTurn = subtitles.length === 0;
+  const showEditor = recordingState === 'idle' && (firstTurn || editorOpen);
   const [startedAt, setStartedAt] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [ttsProvider, setTtsProvider] = useState<TTSEngineId>('cascade');
+  const voiceName = ttsProvider === 'cascade' ? 'ElevenLabs'
+    : TTS_ENGINE_OPTIONS.find(option => option.id === ttsProvider)?.label;
+  const voiceLabel = <small className="voice-label">Voz · {voiceName}</small>;
   const [feedbackStatus, setFeedbackStatus] = useState<FeedbackStatus>('idle');
   const [feedback, setFeedback] = useState<LanguageReview | null>(null);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
@@ -440,9 +447,11 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       }
 
       setPastedText('');
+      setEditorOpen(false);
       setRecordingState('idle');
     } catch (err) {
       if (token !== sessionTokenRef.current) return;
+      setEditorOpen(true);
       console.error('[VoiceSession] Error enviando texto:', err);
       setError(err instanceof Error ? err.message : 'error_enviando_texto');
       setRecordingState('idle');
@@ -462,6 +471,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
     setFeedback(null);
     setFeedbackError(null);
     setFeedbackStatus('idle');
+    setEditorOpen(false);
     setSubtitles([]);
     setError(null);
     setState('idle');
@@ -494,110 +504,67 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       {state === 'connecting' && <p>Conectando…</p>}
 
       {state === 'active' && startedAt !== null && (
-        <div style={{ display: 'flex', flexDirection: 'column', height: '80vh', maxWidth: '800px', margin: '0 auto' }}>
-          <div style={{ padding: '1rem', borderBottom: '1px solid #ddd', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <section className="live-session" aria-label="Práctica de conversación">
+          <header className="session-bar">
             <SessionTimer maxMinutes={5} startedAt={startedAt} onExpire={endSession} />
-            <div style={{ fontSize: '0.9rem', color: '#666' }}>
-              {recordingState === 'idle' && ''}
-              {recordingState === 'recording' && '🔴 Grabando...'}
-              {recordingState === 'processing' && '⏳ Procesando...'}
-            </div>
-            <button onClick={endSession} style={{ padding: '0.4rem 0.8rem', fontSize: '0.85rem' }}>
-              Terminar
-            </button>
-          </div>
+            {voiceLabel}
+            <button onClick={endSession}>Terminar</button>
+          </header>
 
-          <div style={{ flex: 1, overflowY: 'auto', padding: '1rem' }}>
-            <Subtitles entries={subtitles} suggest={suggest} retry={requestHelp} />
-          </div>
+          {!firstTurn && <Subtitles entries={subtitles} suggest={suggest} retry={requestHelp} />}
 
-          {pastedText.length > 0 || recordingState === 'idle' ? (
-            <div style={{ padding: '0.5rem 1rem', background: '#f9f9f9', borderTop: '1px solid #ddd' }}>
-              <details>
-                <summary style={{ cursor: 'pointer', fontSize: '0.85rem', marginBottom: '0.5rem' }}>
-                  📄 Enviar texto para analizar
-                </summary>
-                <textarea
-                  placeholder="Pega un párrafo, artículo o tema... El coach lo leerá y te hará preguntas."
-                  value={pastedText}
-                  onChange={(e) => setPastedText(e.target.value)}
-                  rows={3}
-                  style={{ width: '100%', padding: '0.5rem', fontSize: '0.9rem', border: '1px solid #ccc', borderRadius: '4px' }}
-                  disabled={recordingState === 'processing'}
-                />
-                <button
-                  onClick={sendPastedText}
-                  disabled={pastedText.trim().length === 0 || recordingState !== 'idle'}
-                  style={{ marginTop: '0.5rem', padding: '0.4rem 0.8rem', fontSize: '0.85rem' }}
-                >
-                  📤 Enviar
+          {showEditor && (
+            <div className={firstTurn ? 'text-editor intro' : 'text-editor'}>
+              <label htmlFor="daily-text">{firstTurn ? '¿Sobre qué quieres hablar?' : 'Nuevo texto'}</label>
+              <textarea
+                id="daily-text"
+                placeholder="Pega aquí el texto del día, un artículo o un tema en inglés…"
+                value={pastedText}
+                onChange={e => setPastedText(e.target.value)}
+                rows={firstTurn ? 5 : 2}
+              />
+              <div className="editor-actions">
+                {firstTurn && <small>También puedes empezar hablando.</small>}
+                {!firstTurn && <button onClick={() => setEditorOpen(false)}>Cerrar</button>}
+                <button className="primary-action" onClick={sendPastedText} disabled={!pastedText.trim()}>
+                  Enviar texto
                 </button>
-              </details>
+              </div>
             </div>
-          ) : null}
+          )}
 
-          <div style={{ padding: '1.5rem', textAlign: 'center', borderTop: '2px solid #ddd', background: '#fff' }}>
-            {recordingState === 'idle' && (
-              <button
-                onClick={() => { audioElementRef.current?.pause(); audioCaptureRef.current?.startRecording(); }}
-                style={{
-                  width: '80px',
-                  height: '80px',
-                  borderRadius: '50%',
-                  border: '3px solid #0066cc',
-                  background: '#fff',
-                  cursor: 'pointer',
-                  fontSize: '2.5rem',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  transition: 'all 0.2s',
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.background = '#0066cc';
-                  e.currentTarget.style.transform = 'scale(1.1)';
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.background = '#fff';
-                  e.currentTarget.style.transform = 'scale(1)';
-                }}
-              >
-                🎤
+          {error && <div role="alert">{error}</div>}
+          <footer className="voice-controls">
+            {recordingState === 'idle' && <>
+              {!showEditor && (
+                <button onClick={() => setEditorOpen(true)}>{pastedText ? 'Ver borrador' : '+ Texto'}</button>
+              )}
+              <button className="primary-action" onClick={() => {
+                audioElementRef.current?.pause();
+                audioCaptureRef.current?.startRecording();
+              }}>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                  <rect x="9" y="2" width="6" height="13" rx="3" />
+                  <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8" />
+                </svg>
+                Toca para hablar
               </button>
-            )}
+            </>}
             {recordingState === 'recording' && (
-              <button
-                onClick={() => audioCaptureRef.current?.stopRecording()}
-                style={{
-                  width: '80px',
-                  height: '80px',
-                  borderRadius: '50%',
-                  border: 'none',
-                  background: 'red',
-                  color: 'white',
-                  cursor: 'pointer',
-                  fontSize: '2rem',
-                  animation: 'pulse 1.5s infinite',
-                }}
-              >
-                ⏹️
+              <button className="stop-recording" onClick={() => audioCaptureRef.current?.stopRecording()}>
+                ■ Detener grabación
               </button>
             )}
             {recordingState === 'processing' && (
-              <div style={{ fontSize: '2rem' }}>⏳</div>
+              <span role="status">{subtitles.at(-1)?.speaker === 'coach' ? 'Preparando audio…' : 'Procesando…'}</span>
             )}
-            <div style={{ marginTop: '0.5rem', fontSize: '0.85rem', color: '#666' }}>
-              {recordingState === 'idle' && 'Toca para hablar'}
-              {recordingState === 'recording' && 'Hablando... Toca para detener'}
-              {recordingState === 'processing' && 'El coach está pensando...'}
-            </div>
-          </div>
-        </div>
+          </footer>
+        </section>
       )}
 
       {state === 'ended' && (
         <>
-          <p>Sesión terminada.</p>
+          <p>Sesión terminada · {voiceLabel}</p>
 
           {subtitles.length > 0 && (
             <>
@@ -617,7 +584,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
         </>
       )}
 
-      {error && <p role="alert">Error: {error}</p>}
+      {state !== 'active' && error && <p role="alert">Error: {error}</p>}
     </div>
   );
 }
