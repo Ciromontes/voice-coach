@@ -44,7 +44,7 @@ export default function Subtitles({ entries }: Props) {
             </div>
             <p style={{ margin: 0, fontWeight: entry.speaker === 'coach' ? 'normal' : 'bold' }}>
               <span style={{ color: entry.speaker === 'user' ? '#0066cc' : '#c70' }}>
-                {entry.speaker === 'user' ? 'Tú: ' : 'Sophia: '}
+                {entry.speaker === 'user' ? 'Tú: ' : 'Coach: '}
               </span>
               {entry.text}
             </p>

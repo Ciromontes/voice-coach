@@ -21,12 +21,12 @@ export const PROVIDER_OPTIONS: ProviderOption[] = [
   {
     id: 'openai-realtime',
     label: 'Fluidez (OpenAI)',
-    description: 'Voz-a-voz nativa, baja latencia. Costo aprox. $0.03–0.05/min.',
+    description: 'Conexión de voz pendiente de implementación.',
   },
   {
     id: 'nvidia-cascade',
-    label: 'Gratis (NVIDIA NIM)',
-    description: 'Costo $0. Cascada por turnos, con pequeñas pausas entre respuestas.',
+    label: 'Práctica por turnos (NVIDIA NIM)',
+    description: 'Cada servicio usa su propia cuota. Saldo sin verificar.',
   },
 ];
 
@@ -55,25 +55,25 @@ export const TTS_ENGINE_OPTIONS: TTSEngineOption[] = [
   {
     id: 'fish-audio',
     label: 'Fish Audio',
-    description: 'Solo TTS, vía /api/tts-benchmark.',
+    description: 'Síntesis de voz.',
     available: true,
   },
   {
     id: 'deepgram',
     label: 'Deepgram Aura-2',
-    description: 'Solo TTS, vía /api/tts-benchmark.',
+    description: 'Síntesis de voz.',
     available: true,
   },
   {
     id: 'cartesia',
     label: 'Cartesia Sonic',
-    description: 'Solo TTS, vía /api/tts-benchmark.',
+    description: 'Síntesis de voz.',
     available: true,
   },
   {
     id: 'kokoro',
     label: 'Kokoro / fal.ai',
-    description: 'Solo TTS, vía /api/tts-benchmark.',
+    description: 'Síntesis de voz.',
     available: true,
   },
   {

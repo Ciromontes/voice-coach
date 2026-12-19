@@ -1,6 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { levels, type Level } from '@/lib/practice';
+import PracticeHelp from './PracticeHelp';
 import { AudioCapture, type RecordingState } from '@/lib/audio-capture';
 import ProviderSelector from './ProviderSelector';
 import TTSSelector from './TTSSelector';
@@ -20,6 +22,9 @@ type SessionState = 'idle' | 'connecting' | 'active' | 'ended';
 type FeedbackStatus = 'idle' | 'loading' | 'ready' | 'empty' | 'error';
 
 export default function VoiceSession({ password, provider, onProviderChange }: Props) {
+  const [level, setLevel] = useState<Level>('Auto');
+  const levelRef = useRef(level);
+  levelRef.current = level;
   const [state, setState] = useState<SessionState>('idle');
   const [recordingState, setRecordingState] = useState<RecordingState>('idle');
   const [subtitles, setSubtitles] = useState<SubtitleEntry[]>([]);
@@ -105,6 +110,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
   const handleAudioBlob = useCallback(async (blob: Blob, mimeType: string) => {
     if (!sessionTokenRef.current) return;
 
+    const token = sessionTokenRef.current;
     const t0 = performance.now();
     console.log(`⏱️ [${new Date().toISOString()}] Inicio procesamiento de audio`);
 
@@ -140,6 +146,8 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       }
 
       const { text: userText } = await transcribeRes.json();
+      if (token !== sessionTokenRef.current) return;
+      if (!userText?.trim()) throw Error("No se detectó voz. Inténtalo de nuevo.");
       const t2 = performance.now();
       console.log(`⏱️ Transcripción: ${((t2 - t1) / 1000).toFixed(2)}s`);
       console.log('[VoiceSession] Texto transcrito:', userText);
@@ -165,6 +173,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
         body: JSON.stringify({
           sessionToken: sessionTokenRef.current,
           step: 'respond',
+          level: levelRef.current,
           messages: messagesRef.current,
         }),
       });
@@ -174,37 +183,32 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       }
 
       const { text: coachText } = await respondRes.json();
+      if (token !== sessionTokenRef.current) return;
       const t4 = performance.now();
       console.log(`⏱️ Generación respuesta (NVIDIA): ${((t4 - t3) / 1000).toFixed(2)}s`);
       console.log('[VoiceSession] Respuesta del coach:', coachText);
 
       messagesRef.current.push({ role: 'assistant', content: coachText });
 
+      const id = 'coach-' + Date.now();
+      setSubtitles(prev => [...prev, { id, speaker: 'coach', text: coachText, isFinal: true, timestamp: elapsedMs() }]);
       const t5 = performance.now();
       const engine = ttsProviderRef.current;
       console.log('[VoiceSession] Generando audio del coach...', { ttsProvider: engine });
       const audioBlob = await synthesizeCoachAudio(coachText);
+      if (token !== sessionTokenRef.current) return;
       const t6 = performance.now();
       console.log(`⏱️ Generación TTS (${engine}): ${((t6 - t5) / 1000).toFixed(2)}s`);
       console.log('[VoiceSession] Audio recibido:', audioBlob.size, 'bytes');
 
       const audioUrl = await playCoachAudio(audioBlob);
-      setSubtitles((prev) => [
-        ...prev,
-        {
-          id: `coach-${Date.now()}`,
-          speaker: 'coach',
-          text: coachText,
-          isFinal: true,
-          timestamp: elapsedMs(),
-          audioUrl,
-        },
-      ]);
+      setSubtitles(prev => prev.map(entry => entry.id === id ? { ...entry, audioUrl } : entry));
 
       const t7 = performance.now();
       console.log(`⏱️ TOTAL hasta inicio reproducción: ${((t7 - t1) / 1000).toFixed(2)}s`);
       console.log(`⏱️ Latencia percibida por usuario: ${((t7 - t0) / 1000).toFixed(2)}s`);
     } catch (err) {
+      if (token !== sessionTokenRef.current) return;
       console.error('[VoiceSession] Error procesando audio:', err);
       setError(err instanceof Error ? err.message : 'error_procesando_audio');
       setRecordingState('idle');
@@ -309,10 +313,14 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
 
   const endSession = useCallback(() => {
     if (audioCaptureRef.current) {
+      audioCaptureRef.current.onStateChange = undefined;
+      audioCaptureRef.current.onAudioReady = undefined;
       audioCaptureRef.current.stop();
       audioCaptureRef.current = null;
     }
 
+    audioElementRef.current?.pause();
+    setRecordingState('idle');
     const transcript = messagesRef.current.slice();
     sessionTokenRef.current = null;
     messagesRef.current = [];
@@ -334,6 +342,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
   const sendPastedText = useCallback(async () => {
     if (pastedText.trim().length === 0 || !sessionTokenRef.current) return;
 
+    const token = sessionTokenRef.current;
     try {
       setRecordingState('processing');
 
@@ -357,6 +366,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
         body: JSON.stringify({
           sessionToken: sessionTokenRef.current,
           step: 'respond',
+          level: levelRef.current,
           messages: messagesRef.current,
         }),
       });
@@ -366,39 +376,25 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       }
 
       const { text: coachText } = await respondRes.json();
+      if (token !== sessionTokenRef.current) return;
       messagesRef.current.push({ role: 'assistant', content: coachText });
 
+      const id = 'coach-' + Date.now();
+      setSubtitles(prev => [...prev, { id, speaker: 'coach', text: coachText, isFinal: true, timestamp: elapsedMs() }]);
       try {
         const audioBlob = await synthesizeCoachAudio(coachText);
+        if (token !== sessionTokenRef.current) return;
         const audioUrl = await playCoachAudio(audioBlob);
-        setSubtitles((prev) => [
-          ...prev,
-          {
-            id: `coach-${Date.now()}`,
-            speaker: 'coach',
-            text: coachText,
-            isFinal: true,
-            timestamp: elapsedMs(),
-            audioUrl,
-          },
-        ]);
-      } catch (ttsErr) {
-        console.error('[VoiceSession] TTS del texto pegado falló:', ttsErr);
-        setSubtitles((prev) => [
-          ...prev,
-          {
-            id: `coach-${Date.now()}`,
-            speaker: 'coach',
-            text: coachText,
-            isFinal: true,
-            timestamp: elapsedMs(),
-          },
-        ]);
+        setSubtitles(prev => prev.map(entry => entry.id === id ? { ...entry, audioUrl } : entry));
+      } catch {
+        if (token !== sessionTokenRef.current) return;
+        setError('No se pudo reproducir la voz. Puedes seguir con el texto.');
       }
 
       setPastedText('');
       setRecordingState('idle');
     } catch (err) {
+      if (token !== sessionTokenRef.current) return;
       console.error('[VoiceSession] Error enviando texto:', err);
       setError(err instanceof Error ? err.message : 'error_enviando_texto');
       setRecordingState('idle');
@@ -429,6 +425,11 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
         <>
           <ProviderSelector value={provider} onChange={onProviderChange} />
           <TTSSelector value={ttsProvider} onChange={setTtsProvider} disabled={false} />
+          <label className="practice">Dificultad de la conversación
+            <select value={level} onChange={e => setLevel(e.target.value as Level)}>
+              {levels.map(l => <option key={l} value={l}>{l === 'Auto' ? 'Automática · desde A1' : l}</option>)}
+            </select>
+          </label>
           <button onClick={startSession}>Iniciar sesión de práctica</button>
         </>
       )}
@@ -451,6 +452,10 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
 
           <div style={{ flex: 1, overflowY: 'auto', padding: '1rem' }}>
             <Subtitles entries={subtitles} />
+            {sessionTokenRef.current && subtitles.at(-1)?.speaker === 'coach' && (
+              <PracticeHelp key={subtitles.at(-1)?.id} token={sessionTokenRef.current}
+                level={level} messages={messagesRef.current.slice(-6)} />
+            )}
           </div>
 
           {pastedText.length > 0 || recordingState === 'idle' ? (
@@ -460,7 +465,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
                   📄 Enviar texto para analizar
                 </summary>
                 <textarea
-                  placeholder="Pega un párrafo, artículo o tema... Sophia lo leerá y te hará preguntas."
+                  placeholder="Pega un párrafo, artículo o tema... El coach lo leerá y te hará preguntas."
                   value={pastedText}
                   onChange={(e) => setPastedText(e.target.value)}
                   rows={3}
@@ -469,7 +474,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
                 />
                 <button
                   onClick={sendPastedText}
-                  disabled={pastedText.trim().length === 0 || recordingState === 'processing'}
+                  disabled={pastedText.trim().length === 0 || recordingState !== 'idle'}
                   style={{ marginTop: '0.5rem', padding: '0.4rem 0.8rem', fontSize: '0.85rem' }}
                 >
                   📤 Enviar
@@ -481,7 +486,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
           <div style={{ padding: '1.5rem', textAlign: 'center', borderTop: '2px solid #ddd', background: '#fff' }}>
             {recordingState === 'idle' && (
               <button
-                onClick={() => audioCaptureRef.current?.startRecording()}
+                onClick={() => { audioElementRef.current?.pause(); audioCaptureRef.current?.startRecording(); }}
                 style={{
                   width: '80px',
                   height: '80px',
@@ -531,7 +536,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
             <div style={{ marginTop: '0.5rem', fontSize: '0.85rem', color: '#666' }}>
               {recordingState === 'idle' && 'Toca para hablar'}
               {recordingState === 'recording' && 'Hablando... Toca para detener'}
-              {recordingState === 'processing' && 'Sophia está pensando...'}
+              {recordingState === 'processing' && 'El coach está pensando...'}
             </div>
           </div>
         </div>

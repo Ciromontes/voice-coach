@@ -18,7 +18,7 @@ export default function ProviderSelector({ value, onChange, disabled }: Props) {
             name="provider"
             value={option.id}
             checked={value === option.id}
-            disabled={disabled}
+            disabled={disabled || option.id === 'openai-realtime'}
             onChange={() => onChange(option.id)}
           />
           <strong> {option.label}</strong>

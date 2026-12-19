@@ -25,7 +25,7 @@ export const openaiCascadeProvider: CascadeProvider = {
     return data.text as string;
   },
 
-  async respond(messages: ChatMessage[]): Promise<string> {
+  async respond(messages: ChatMessage[], instructions = COACH_SYSTEM_PROMPT): Promise<string> {
     const response = await fetch(`${config.openai.baseUrl}/responses`, {
       method: 'POST',
       headers: {
@@ -34,7 +34,7 @@ export const openaiCascadeProvider: CascadeProvider = {
       },
       body: JSON.stringify({
         model: config.openai.chatModel,
-        input: [{ role: 'system', content: COACH_SYSTEM_PROMPT }, ...messages],
+        input: [{ role: 'system', content: instructions }, ...messages],
       }),
     });
 

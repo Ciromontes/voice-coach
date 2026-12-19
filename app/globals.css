@@ -25,3 +25,27 @@ main {
     opacity: 0.8;
   }
 }
+
+.practice {
+  margin: 1rem 0;
+  padding: 1rem;
+  background: #15212e;
+  color: #edf6ff;
+  border: 1px solid #314860;
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .75rem;
+}
+.practice :is(button, select) {
+  margin-left: auto;
+  padding: .55rem .85rem;
+  border-radius: 8px;
+  border: 0;
+  background: #a3ebdc;
+  color: #102637;
+  cursor: pointer;
+}
+.practice :is(details, p) { width: 100%; margin: .3rem 0; line-height: 1.5; }
+.practice summary { color: #a3ebdc; cursor: pointer; }

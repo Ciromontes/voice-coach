@@ -39,7 +39,7 @@ export interface CascadeProvider {
   transcribe(audio: ArrayBuffer, mimeType: string): Promise<string>;
 
   /** Paso 2: historial de conversación -> texto de respuesta del coach. */
-  respond(messages: ChatMessage[]): Promise<string>;
+  respond(messages: ChatMessage[], instructions?: string): Promise<string>;
 
   /** Paso 3: texto de respuesta -> audio (bytes, típicamente mp3/wav). */
   speak(text: string, ttsProvider?: TTSProvider): Promise<ArrayBuffer>;

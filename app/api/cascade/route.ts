@@ -1,3 +1,5 @@
+import { COACH_SYSTEM_PROMPT } from '@/lib/config';
+import { guide, difficulty, tutor, parseHint } from '@/lib/practice';
 import { NextRequest, NextResponse } from 'next/server';
 import { getCascadeProvider } from '@/lib/providers';
 import { verifySessionToken } from '@/lib/session-token';
@@ -56,12 +58,22 @@ export async function POST(req: NextRequest) {
   const provider = getCascadeProvider(payload.provider);
 
   try {
-    if (step === 'respond') {
+    if (step === 'respond' || step === 'hint') {
       const messages = body?.messages as ChatMessage[] | undefined;
-      if (!Array.isArray(messages)) {
+      if (!Array.isArray(messages) || !messages.length || messages.some(m => !['assistant','user'].includes(m?.role) || typeof m.content !== 'string')) {
         return NextResponse.json({ error: 'invalid_messages' }, { status: 400 });
       }
-      const text = await provider.respond(messages);
+      const level = difficulty(body.level);
+      if (step === 'hint') {
+        if (messages.at(-1)?.role !== 'assistant') {
+          return NextResponse.json({ error: 'missing_question' }, { status: 400 });
+        }
+        const context = messages.slice(-6).map(m => ({ role: m.role, content: m.content.slice(0, 1600) }));
+        const result = await provider.respond([{ role: 'user', content: JSON.stringify(context) }], tutor + ' ' + level);
+        return NextResponse.json(parseHint(result));
+      }
+      const instructions = body.level ? [COACH_SYSTEM_PROMPT, guide, level].join('\n') : COACH_SYSTEM_PROMPT;
+      const text = await provider.respond(messages, instructions);
       return NextResponse.json({ text });
     }
 

@@ -32,7 +32,7 @@ export class AudioCapture {
   private audioChunks: Blob[] = [];
 
   /** Callback cuando hay un blob de audio listo para enviar */
-  onAudioReady?: (blob: Blob, mimeType: string) => void;
+  onAudioReady?: (blob: Blob, mimeType: string) => void | Promise<void>;
 
   /** Callback cuando cambia el estado de grabación */
   onStateChange?: (state: RecordingState) => void;
@@ -207,7 +207,7 @@ export class AudioCapture {
   }
 
   /** Manejar el final de la grabación */
-  private handleRecordingStop(): void {
+  private async handleRecordingStop(): Promise<void> {
     this.setState('processing');
 
     if (this.audioChunks.length === 0) {
@@ -221,9 +221,12 @@ export class AudioCapture {
 
     console.log(`[AudioCapture] Blob de audio listo: ${blob.size} bytes, ${mimeType}`);
 
-    this.onAudioReady?.(blob, mimeType);
     this.audioChunks = [];
-    this.setState('idle');
+    try {
+      await this.onAudioReady?.(blob, mimeType);
+    } finally {
+      this.setState('idle');
+    }
   }
 
   /** Determinar el mejor formato de audio soportado por el navegador */

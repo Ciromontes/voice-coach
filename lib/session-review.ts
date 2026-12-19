@@ -98,7 +98,7 @@ function formatTranscript(messages: ChatMessage[]): string {
   return messages
     .filter((message) => message.role === 'user' || message.role === 'assistant')
     .map((message) => {
-      const speaker = message.role === 'user' ? 'Usuario' : 'Sophia';
+      const speaker = message.role === 'user' ? 'Usuario' : 'Coach';
       return `${speaker}: ${message.content}`;
     })
     .join('\n\n');

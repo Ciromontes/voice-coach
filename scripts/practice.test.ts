@@ -1,0 +1,49 @@
+import { strict as assert } from 'node:assert';
+import { test } from 'node:test';
+import { difficulty, parseHint } from '../lib/practice';
+
+test('accepts bilingual responses and strips code fences', () => {
+  const hint = { questionEs: '¿Por qué?', answer: 'It helps me.', answerEs: 'Me ayuda.' };
+  const json = JSON.stringify(hint);
+  assert.deepEqual(parseHint(json), hint);
+  assert.deepEqual(parseHint('\x60\x60\x60json\n' + json + '\n\x60\x60\x60'), hint);
+});
+
+test('rejects missing translations and malformed output', () => {
+  for (const value of ['invalid', '{}', '{"questionEs":"hola","answer":"Hi","answerEs":" "}']) {
+    assert.throws(() => parseHint(value));
+  }
+});
+
+test('only predefined levels reach the prompt', () => {
+  assert.equal(difficulty('unexpected'), difficulty('Auto'));
+  assert.match(difficulty('B2'), /B2/);
+});
+
+import { NextRequest } from 'next/server';
+import { POST } from '../app/api/cascade/route';
+import { config } from '../lib/config';
+import { signSessionToken } from '../lib/session-token';
+import { getCascadeProvider } from '../lib/providers';
+
+test('authorized hints use session provider without requesting speech', async t => {
+  t.mock.method(config.auth, 'sessionSecret', () => 'local-test-only');
+  const provider = getCascadeProvider('nvidia-cascade');
+  const hint = { questionEs: '¿Cómo estás?', answer: 'I am fine.', answerEs: 'Estoy bien.' };
+  const respond = t.mock.method(provider, 'respond', async (_messages: unknown, instructions: string) => {
+    assert.match(instructions, /B1/);
+    return JSON.stringify(hint);
+  });
+  const speak = t.mock.method(provider, 'speak', async () => { throw Error(); });
+  const request = (sessionToken: string, role: string) => POST(new NextRequest('http://localhost/api/cascade', {
+    method: 'POST',
+    body: JSON.stringify({ sessionToken, step: 'hint', level: 'B1', messages: [{ role, content: 'How are you?' }] }),
+  }));
+  const token = signSessionToken('nvidia-cascade', 5);
+  assert.equal((await request('', 'assistant')).status, 401);
+  assert.equal((await request(token, 'user')).status, 400);
+  assert.equal((await request(token, 'system')).status, 400);
+  assert.deepEqual(await (await request(token, 'assistant')).json(), hint);
+  assert.equal(respond.mock.callCount(), 1);
+  assert.equal(speak.mock.callCount(), 0);
+});

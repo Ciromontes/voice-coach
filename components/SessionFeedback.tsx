@@ -18,7 +18,7 @@ export default function SessionFeedback({ status, review, error }: Props) {
       <h3 style={{ marginBottom: '0.5rem' }}>Resumen de la sesión</h3>
 
       {status === 'loading' && (
-        <p style={{ color: '#aaa' }}>Sophia está preparando tu resumen…</p>
+        <p style={{ color: '#aaa' }}>Coach está preparando tu resumen…</p>
       )}
 
       {status === 'empty' && (

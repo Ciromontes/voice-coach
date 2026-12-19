@@ -63,9 +63,11 @@ export const nvidiaCascadeProvider: CascadeProvider = {
     console.log('[nvidia-cascade] Transcript ID creado:', id);
 
     // Poll hasta que la transcripción esté lista (polling agresivo para baja latencia)
+    const signal = AbortSignal.timeout(25000);
     let transcript;
     while (true) {
       const pollResponse = await fetch(`https://api.assemblyai.com/v2/transcript/${id}`, {
+        signal,
         headers: { authorization: config.assemblyai.apiKey() },
       });
 
@@ -87,11 +89,11 @@ export const nvidiaCascadeProvider: CascadeProvider = {
     }
   },
 
-  async respond(messages: ChatMessage[]): Promise<string> {
+  async respond(messages: ChatMessage[], instructions = COACH_SYSTEM_PROMPT): Promise<string> {
     // NVIDIA NIM - DeepSeek V4 Flash (confirmado compatible con formato OpenAI)
     const requestBody = {
       model: config.nvidia.chatModel,
-      messages: [{ role: 'system', content: COACH_SYSTEM_PROMPT }, ...messages],
+      messages: [{ role: 'system', content: instructions }, ...messages],
     };
 
     console.log('[nvidia-cascade] Enviando request a NVIDIA NIM:', {
