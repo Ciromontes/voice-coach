@@ -32,7 +32,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
   const levelRef = useRef(level);
   levelRef.current = level;
   const [state, setState] = useState<SessionState>('idle');
-  const [recordingState, setRecordingState] = useState<RecordingState>('idle');
+  const [recordingState, setRecordingState] = useState<RecordingState | 'opening'>('idle');
   const [subtitles, setSubtitles] = useState<SubtitleEntry[]>([]);
   const [pastedText, setPastedText] = useState('');
   const [editorOpen, setEditorOpen] = useState(false);
@@ -297,6 +297,40 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
     }
   }, [playCoachAudio, synthesizeCoachAudio, showCoach, remember, recordMe]);
 
+  const releaseMic = useCallback(() => {
+    const capture = audioCaptureRef.current;
+    audioCaptureRef.current = null;
+    if (!capture) return;
+    capture.onStateChange = undefined;
+    capture.onAudioReady = undefined;
+    capture.onError = undefined;
+    capture.stop();
+  }, []);
+
+  const beginRecording = async () => {
+    if (recordingState !== 'idle' || !sessionTokenRef.current) return;
+    releaseMic();
+    setError(null);
+    setRecordingState('opening');
+    audioElementRef.current?.pause();
+    const capture = new AudioCapture({ autoDetectSilence: false });
+    audioCaptureRef.current = capture;
+    capture.onStateChange = setRecordingState;
+    capture.onAudioReady = handleAudioBlob;
+    capture.onError = setError;
+    try {
+      await capture.start();
+      // El usuario puede cancelar o terminar la sesión durante el permiso.
+      if (audioCaptureRef.current !== capture) return capture.stop();
+      capture.startRecording();
+    } catch (err) {
+      if (audioCaptureRef.current !== capture) return;
+      releaseMic();
+      setRecordingState('idle');
+      setError(err instanceof Error ? err.message : 'No se pudo iniciar la grabación.');
+    }
+  };
+
   const startSession = useCallback(async () => {
     setState('connecting');
     setError(null);
@@ -322,23 +356,6 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       } else {
         sessionTokenRef.current = session.sessionToken;
         messagesRef.current = [];
-
-        const capture = new AudioCapture({
-          autoDetectSilence: false,
-          silenceThreshold: 3000,
-          volumeThreshold: 15,
-        });
-
-        capture.onStateChange = (recState) => {
-          setRecordingState(recState);
-        };
-
-        capture.onAudioReady = async (blob, mimeType) => {
-          await handleAudioBlob(blob, mimeType);
-        };
-
-        await capture.start();
-        audioCaptureRef.current = capture;
       }
 
       const now = Date.now();
@@ -352,7 +369,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       setError(err instanceof Error ? err.message : 'unknown_error');
       setState('idle');
     }
-  }, [password, provider, handleAudioBlob, remember]);
+  }, [password, provider, remember]);
 
   const requestFeedback = useCallback((messages: ChatMessage[]) => {
     const userTurns = messages.filter((message) => message.role === 'user');
@@ -396,13 +413,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
   }, []);
 
   const endSession = useCallback(() => {
-    if (audioCaptureRef.current) {
-      audioCaptureRef.current.onStateChange = undefined;
-      audioCaptureRef.current.onAudioReady = undefined;
-      audioCaptureRef.current.stop();
-      audioCaptureRef.current = null;
-    }
-
+    releaseMic();
     audioElementRef.current?.pause();
     if (audioElementRef.current?.src) URL.revokeObjectURL(audioElementRef.current.src);
     audioElementRef.current = null;
@@ -415,7 +426,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
     setStartedAt(null);
     setState('ended');
     requestFeedback(transcript);
-  }, [requestFeedback]);
+  }, [requestFeedback, releaseMic]);
 
   const copyConversation = useCallback(() => {
     const text = subtitles
@@ -491,13 +502,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
     }
   }, [pastedText, playCoachAudio, synthesizeCoachAudio, showCoach]);
 
-  useEffect(() => {
-    return () => {
-      if (audioCaptureRef.current) {
-        audioCaptureRef.current.stop();
-      }
-    };
-  }, []);
+  useEffect(() => releaseMic, [releaseMic]);
 
   const resetToIdle = () => {
     feedbackGenRef.current += 1;
@@ -574,7 +579,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
                 rows={firstTurn ? 5 : 2}
               />
               <div className="editor-actions">
-                {firstTurn && <small>También puedes empezar hablando.</small>}
+                {firstTurn && <small>Pulsa «Toca para hablar» y luego «Detener y enviar».</small>}
                 {!firstTurn && <button onClick={() => setEditorOpen(false)}>Cerrar</button>}
                 <button className="primary-action" onClick={sendPastedText} disabled={!pastedText.trim()}>
                   Enviar texto
@@ -589,10 +594,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
               {!showEditor && (
                 <button onClick={() => setEditorOpen(true)}>{pastedText ? 'Ver borrador' : '+ Texto'}</button>
               )}
-              <button className="primary-action" onClick={() => {
-                audioElementRef.current?.pause();
-                audioCaptureRef.current?.startRecording();
-              }}>
+              <button className="primary-action" onClick={beginRecording}>
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
                   <rect x="9" y="2" width="6" height="13" rx="3" />
                   <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8" />
@@ -600,9 +602,13 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
                 Toca para hablar
               </button>
             </>}
+            {recordingState === 'opening' && <>
+              <span role="status">Conectando micrófono…</span>
+              <button onClick={() => { releaseMic(); setRecordingState('idle'); }}>Cancelar</button>
+            </>}
             {recordingState === 'recording' && (
               <button className="stop-recording" onClick={() => audioCaptureRef.current?.stopRecording()}>
-                ■ Detener grabación
+                ■ Detener y enviar
               </button>
             )}
             {recordingState === 'processing' && (
