@@ -37,6 +37,13 @@ export class AudioCapture {
   /** Callback cuando cambia el estado de grabación */
   onStateChange?: (state: RecordingState) => void;
 
+  onError?: (message: string) => void;
+
+  private fail(message: string) {
+    this.stop();
+    this.onError?.(message);
+  }
+
   constructor(options: AudioCaptureOptions = {}) {
     this.options = {
       silenceThreshold: options.silenceThreshold ?? 1500, // 1.5s de silencio
@@ -56,6 +63,9 @@ export class AudioCapture {
 
   /** Solicitar permiso de micrófono e inicializar el stream */
   async start(): Promise<void> {
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      throw new Error('Abre la app por HTTPS en un navegador compatible con grabación.');
+    }
     try {
       this.mediaStream = await navigator.mediaDevices.getUserMedia({
         audio: {
@@ -76,12 +86,14 @@ export class AudioCapture {
 
       console.log('[AudioCapture] Micrófono inicializado');
     } catch (err) {
-      console.error('[AudioCapture] Error al acceder al micrófono:', err);
-      throw new Error(
-        err instanceof Error
-          ? `No se pudo acceder al micrófono: ${err.message}`
-          : 'No se pudo acceder al micrófono'
-      );
+      this.stop();
+      const messages: Record<string, string> = {
+        NotAllowedError: 'Permite el micrófono en los permisos del sitio y del sistema. Vuelve a tocar para hablar.',
+        NotFoundError: 'No se encontró un micrófono. Conecta uno y vuelve a intentarlo.',
+        NotReadableError: 'No se pudo abrir el micrófono. Revisa la entrada de audio y cierra otras apps que lo usen.',
+      };
+      throw new Error(messages[err instanceof Error ? err.name : ''] ??
+        'No se pudo activar el micrófono. Vuelve a intentarlo o usa el texto.');
     }
   }
 
@@ -98,9 +110,16 @@ export class AudioCapture {
 
     this.audioChunks = [];
 
+    const track = this.mediaStream.getAudioTracks()[0];
+    const disconnected = 'Micrófono desconectado o silenciado. Revisa la entrada y vuelve a tocar para hablar.';
+    if (!track || track.readyState !== 'live' || !track.enabled || track.muted) {
+      return this.fail(disconnected);
+    }
+    track.onended = track.onmute = () => this.fail(disconnected);
     const mimeType = this.getSupportedMimeType();
     this.mediaRecorder = new MediaRecorder(this.mediaStream, { mimeType });
 
+    this.mediaRecorder.onerror = () => this.fail('Falló la grabación. Vuelve a tocar para hablar.');
     this.mediaRecorder.ondataavailable = (event) => {
       if (event.data.size > 0) {
         this.audioChunks.push(event.data);
@@ -129,16 +148,30 @@ export class AudioCapture {
     }
 
     this.stopVAD();
-    this.mediaRecorder.stop();
+    if (this.mediaRecorder.state !== 'inactive') this.mediaRecorder.stop();
     console.log('[AudioCapture] Grabación detenida manualmente');
   }
 
   /** Detener captura y liberar recursos */
   stop(): void {
-    this.stopRecording();
+    this.stopVAD();
+    const recorder = this.mediaRecorder;
+    if (recorder) {
+      recorder.ondataavailable = recorder.onstop = recorder.onerror = null;
+      if (recorder.state !== 'inactive') recorder.stop();
+      this.mediaRecorder = null;
+    }
+    this.audioChunks = [];
+    this.releaseStream();
+    this.setState('idle');
+  }
 
+  private releaseStream() {
     if (this.mediaStream) {
-      this.mediaStream.getTracks().forEach((track) => track.stop());
+      this.mediaStream.getTracks().forEach((track) => {
+        track.onended = track.onmute = null;
+        track.stop();
+      });
       this.mediaStream = null;
     }
 
@@ -148,8 +181,7 @@ export class AudioCapture {
     }
 
     this.analyser = null;
-    this.setState('idle');
-    console.log('[AudioCapture] Captura detenida');
+
   }
 
   /** Monitorear volumen y detectar silencio (VAD simple) */
@@ -208,10 +240,11 @@ export class AudioCapture {
 
   /** Manejar el final de la grabación */
   private async handleRecordingStop(): Promise<void> {
+    this.releaseStream();
     this.setState('processing');
 
     if (this.audioChunks.length === 0) {
-      console.warn('[AudioCapture] No hay datos de audio grabados');
+      this.onError?.('No se grabó audio. Vuelve a tocar para hablar.');
       this.setState('idle');
       return;
     }
