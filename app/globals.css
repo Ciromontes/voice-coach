@@ -184,3 +184,34 @@ main:has(.live-session) h1 {
   .live-session { height: 100dvh; }
   .text-editor { gap: .3rem; }
 }
+
+.history-link, .history button, .review-actions button {
+  font: inherit;
+  color: #acebdf;
+  border-radius: .7rem;
+  border: 1px solid #365365;
+  background: #13212b;
+  padding: .65rem .9rem;
+  cursor: pointer;
+}
+.history-link { margin-bottom: 1rem; }
+.history-card { padding: .75rem; gap: .5rem; }
+.history-card .history-open {
+  flex: 1 1 15rem;
+  display: grid;
+  gap: .45rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: left;
+  background: none;
+  border: none;
+}
+.history-open strong { color: white; }
+.history-open small, .save-choice small { color: #b2c7d7; }
+.save-choice { display: grid; }
+.review-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 1rem; margin: .7rem 0; }
+.review-player { width: 100%; }
+.playing-turn { box-shadow: inset 3px 0 #a3ebdc; padding-left: .75rem; }
+.english-only .language-pair [lang="es"] { display: none; }
+.source-text { white-space: pre-wrap; }
+.source-text summary { color: #a3ebdc; cursor: pointer; }

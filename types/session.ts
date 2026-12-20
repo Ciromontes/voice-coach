@@ -16,7 +16,8 @@ export interface SubtitleEntry {
     failed?: boolean;
   };
   timestamp?: number; // Timestamp relativo al inicio de la sesión (en ms)
-  audioUrl?: string; // URL del audio para reproducir (solo para coach)
+  audio?: Blob;
+  sourceText?: string;
 }
 
 export interface ProviderOption {

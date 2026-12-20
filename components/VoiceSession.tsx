@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { levels, type Level } from '@/lib/practice';
 import { AudioCapture, type RecordingState } from '@/lib/audio-capture';
+import PracticeHistory from './PracticeHistory';
+import { savePractice } from '@/lib/local-history';
 import ProviderSelector from './ProviderSelector';
 import TTSSelector from './TTSSelector';
 import SessionTimer from './SessionTimer';
@@ -18,7 +20,7 @@ interface Props {
   onProviderChange: (id: ProviderId) => void;
 }
 
-type SessionState = 'idle' | 'connecting' | 'active' | 'ended';
+type SessionState = 'history' | 'idle' | 'connecting' | 'active' | 'ended';
 type FeedbackStatus = 'idle' | 'loading' | 'ready' | 'empty' | 'error';
 
 export default function VoiceSession({ password, provider, onProviderChange }: Props) {
@@ -45,6 +47,30 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
   const [feedbackStatus, setFeedbackStatus] = useState<FeedbackStatus>('idle');
   const [feedback, setFeedback] = useState<LanguageReview | null>(null);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
+
+  const [remember, setRemember] = useState(true);
+  const [recordMe, setRecordMe] = useState(false);
+  const [savedSession, setSavedSession] = useState<{ id: string; started: number }>();
+  const [saveStatus, setSaveStatus] = useState('');
+  useEffect(() => {
+    try { setRemember(localStorage.getItem('voiceCoach.history') !== 'off'); } catch {}
+  }, []);
+
+  useEffect(() => {
+    if (!savedSession || !subtitles.length) return;
+    let current = true;
+    setSaveStatus('Guardando…');
+    const entries = subtitles.map(entry => entry.help?.loading
+      ? { ...entry, help: { ...entry.help, loading: false, failed: true } } : entry);
+    savePractice({
+      ...savedSession, voice: voiceName ?? 'Coach', level, suggest, entries, feedback,
+    }).then(() => {
+      if (current) setSaveStatus('Guardado en Mis prácticas');
+    }).catch(() => {
+      if (current) setSaveStatus('No se pudo guardar. Revisa el espacio o los permisos del navegador.');
+    });
+    return () => { current = false; };
+  }, [savedSession, subtitles, feedback, voiceName, level, suggest]);
 
   const sessionTokenRef = useRef<string | null>(null);
   const messagesRef = useRef<ChatMessage[]>([]);
@@ -112,9 +138,10 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
     if (!audioElementRef.current) {
       audioElementRef.current = new Audio();
     }
+    if (audioElementRef.current.src) URL.revokeObjectURL(audioElementRef.current.src);
     audioElementRef.current.src = audioUrl;
     await audioElementRef.current.play();
-    return audioUrl;
+
   }, []);
 
   const requestHelp = useCallback(async (entry: SubtitleEntry) => {
@@ -213,6 +240,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
           id: `user-${Date.now()}`,
           speaker: 'user',
           text: userText,
+          audio: remember && recordMe ? blob : undefined,
           isFinal: true,
           timestamp: elapsedMs(),
         },
@@ -255,8 +283,8 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       console.log(`⏱️ Generación TTS (${engine}): ${((t6 - t5) / 1000).toFixed(2)}s`);
       console.log('[VoiceSession] Audio recibido:', audioBlob.size, 'bytes');
 
-      const audioUrl = await playCoachAudio(audioBlob);
-      setSubtitles(prev => prev.map(entry => entry.id === id ? { ...entry, audioUrl } : entry));
+      setSubtitles(prev => prev.map(entry => entry.id === id ? { ...entry, audio: audioBlob } : entry));
+      await playCoachAudio(audioBlob);
 
       const t7 = performance.now();
       console.log(`⏱️ TOTAL hasta inicio reproducción: ${((t7 - t1) / 1000).toFixed(2)}s`);
@@ -267,7 +295,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       setError(err instanceof Error ? err.message : 'error_procesando_audio');
       setRecordingState('idle');
     }
-  }, [playCoachAudio, synthesizeCoachAudio, showCoach]);
+  }, [playCoachAudio, synthesizeCoachAudio, showCoach, remember, recordMe]);
 
   const startSession = useCallback(async () => {
     setState('connecting');
@@ -314,6 +342,8 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       }
 
       const now = Date.now();
+      setSaveStatus('');
+      setSavedSession(remember ? { id: crypto.randomUUID(), started: now } : undefined);
       startedAtRef.current = now;
       setStartedAt(now);
       setState('active');
@@ -322,7 +352,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       setError(err instanceof Error ? err.message : 'unknown_error');
       setState('idle');
     }
-  }, [password, provider, handleAudioBlob]);
+  }, [password, provider, handleAudioBlob, remember]);
 
   const requestFeedback = useCallback((messages: ChatMessage[]) => {
     const userTurns = messages.filter((message) => message.role === 'user');
@@ -374,6 +404,8 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
     }
 
     audioElementRef.current?.pause();
+    if (audioElementRef.current?.src) URL.revokeObjectURL(audioElementRef.current.src);
+    audioElementRef.current = null;
     setRecordingState('idle');
     const transcript = messagesRef.current.slice();
     sessionTokenRef.current = null;
@@ -409,6 +441,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
         ...prev,
         {
           id: `user-text-${Date.now()}`,
+          sourceText: pastedText,
           speaker: 'user',
           text: `[Envié texto para analizar]`,
           isFinal: true,
@@ -439,8 +472,8 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       try {
         const audioBlob = await synthesizeCoachAudio(coachText);
         if (token !== sessionTokenRef.current) return;
-        const audioUrl = await playCoachAudio(audioBlob);
-        setSubtitles(prev => prev.map(entry => entry.id === id ? { ...entry, audioUrl } : entry));
+        setSubtitles(prev => prev.map(entry => entry.id === id ? { ...entry, audio: audioBlob } : entry));
+        await playCoachAudio(audioBlob);
       } catch {
         if (token !== sessionTokenRef.current) return;
         setError('No se pudo reproducir la voz. Puedes seguir con el texto.');
@@ -472,6 +505,8 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
     setFeedbackError(null);
     setFeedbackStatus('idle');
     setEditorOpen(false);
+    setSavedSession(undefined);
+    setSaveStatus('');
     setSubtitles([]);
     setError(null);
     setState('idle');
@@ -481,6 +516,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
     <div>
       {state === 'idle' && (
         <>
+          <button className="history-link" onClick={() => setState('history')}>Mis prácticas</button>
           <ProviderSelector value={provider} onChange={onProviderChange} />
           <TTSSelector value={ttsProvider} onChange={setTtsProvider} disabled={false} />
           <label className="practice">Dificultad de la conversación
@@ -497,9 +533,23 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
             No sugerir opciones de respuesta
             <small>La traducción seguirá visible.</small>
           </label>
+          <div className="practice save-choice">
+            <label><input type="checkbox" checked={remember} onChange={event => {
+              const checked = event.target.checked;
+              setRemember(checked);
+              if (!checked) setRecordMe(false);
+              try { localStorage.setItem('voiceCoach.history', checked ? 'on' : 'off'); } catch {}
+            }} /> Guardar conversación y audios del coach en este navegador</label>
+            {remember && <>
+              <label><input type="checkbox" checked={recordMe} onChange={event => setRecordMe(event.target.checked)} /> Guardar también mi voz</label>
+              <small>Incluye el texto que pegues. Quien use este perfil del navegador podrá acceder al historial.</small>
+            </>}
+          </div>
           <button onClick={startSession}>Iniciar sesión de práctica</button>
         </>
       )}
+
+      {state === 'history' && <PracticeHistory close={() => setState('idle')} />}
 
       {state === 'connecting' && <p>Conectando…</p>}
 
@@ -565,11 +615,13 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       {state === 'ended' && (
         <>
           <p>Sesión terminada · {voiceLabel}</p>
+          <p role="status">{saveStatus}</p>
+          <button className="history-link" onClick={() => { resetToIdle(); setState('history'); }}>Mis prácticas</button>
 
           {subtitles.length > 0 && (
             <>
               <h3>Tu conversación:</h3>
-              <Subtitles entries={subtitles} suggest={suggest} />
+              <Subtitles entries={subtitles} suggest={suggest} review />
               <button onClick={copyConversation} style={{ marginRight: '0.5rem' }}>
                 📋 Copiar conversación
               </button>
