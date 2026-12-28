@@ -70,15 +70,18 @@ export async function POST(req: NextRequest) {
           return NextResponse.json({ error: 'missing_question' }, { status: 400 });
         }
         const question = messages.at(-1)!.content.slice(0, 2400);
+        const context = messages.slice(-3, -1).filter(m => m.role === 'user')
+          .map(m => m.content.slice(0, 1800)).join('\n');
         const replyLevel = body.retry === true
           ? 'Write a new example. replyEnglish must start with I and be entirely in English. replySpanish must be its Spanish translation. Exactly one sentence each.'
           : body.level === 'Auto'
           ? 'Match the level of the question. Give one or two natural sentences.'
           : level;
-        return NextResponse.json(await bilingualHelp(provider, question, body.suggest !== false, replyLevel));
+        return NextResponse.json(await bilingualHelp(provider, question, body.suggest !== false, replyLevel, context, body.retry === true));
       }
       const instructions = body.level ? [COACH_SYSTEM_PROMPT, guide, level].join('\n') : COACH_SYSTEM_PROMPT;
-      const text = cleanText(await provider.respond(messages, instructions));
+      const text = cleanText(await provider.respond(messages, instructions))
+        .replace(/^["“]([\s\S]+)["”]$/, '$1').trim();
       if (!text) return NextResponse.json({ error: 'empty_response' }, { status: 502 });
       return NextResponse.json({ text });
     }

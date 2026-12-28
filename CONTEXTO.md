@@ -17,3 +17,11 @@ Compilación, tipos y 9 pruebas de práctica correctos. En Chromium con audio si
 ## Para retomar
 
 Al iniciar, leer este documento, consultar git status y git log -5, y verificar qué versión está en Vercel. Al cerrar, registrar fecha, commit de referencia, decisiones, pruebas, estado de publicación y siguiente paso. Mantener secretos y conversaciones personales fuera del repositorio público.
+
+## 27 de diciembre de 2026 · Conversación y repaso
+
+Base de producción d5bda3e, conservada en backup/2026-12-27-antes-coach. La rama feat/coach-reflexion incluye el micrófono por turno de 661d827. La práctica bíblica sigue el principio de la lectura y la respuesta del alumno con preguntas de punto de vista. Las conversaciones seculares se mantienen disponibles. Las pautas se adaptaron de [Hacer preguntas](https://www.jw.org/es/biblioteca/folletos/lectores-y-maestros/3-hacer-preguntas/) y [Cómo tener un noviazgo de éxito](https://www.jw.org/es/biblioteca/revistas/atalaya-estudio-mayo-2024/C%C3%B3mo-tener-un-noviazgo-de-%C3%A9xito/). La aplicación no consulta jw.org en vivo.
+
+Las ayudas reciben contexto y admiten un inicio de frase si no se obtiene una respuesta completa. El repaso relaciona las preguntas reales con las respuestas del estudiante, excluye el texto pegado y ofrece una revisión local parcial ante fallos. En Mis prácticas se puede solicitar una revisión faltante sin enviar grabaciones. El repaso normal sigue siendo local. No hay migración de IndexedDB.
+
+Verificaciones previas a producción: compilación, 13 pruebas, controles de JSON y vigencia del token. Prueba con Chromium, entrada simulada y API simulada para validar el reintento, guardado y reproducción después de recargar. Comprobar la respuesta del modelo en vivo en la siguiente práctica y verificar el estado de Vercel en GitHub. Para revertir, recuperar el árbol del respaldo en un nuevo commit sin reescribir el historial.

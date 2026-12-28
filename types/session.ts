@@ -12,6 +12,7 @@ export interface SubtitleEntry {
     questionEs?: string;
     coach?: Pair[];
     answers?: Pair[];
+    starter?: Pair;
     loading?: boolean;
     failed?: boolean;
   };
@@ -94,8 +95,10 @@ export const TTS_ENGINE_OPTIONS: TTSEngineOption[] = [
 ];
 
 export interface LanguageReview {
+  partial?: boolean;
   strengths: string[];
   improvements: Array<{
+    question?: string;
     original: string;
     improved: string;
     note: string;

@@ -1,9 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { levels, type Level } from '@/lib/practice';
+import { levels, sentenceStarter, type Level } from '@/lib/practice';
 import { AudioCapture, type RecordingState } from '@/lib/audio-capture';
 import PracticeHistory from './PracticeHistory';
+import { getFeedback } from '@/lib/review-turns';
 import { savePractice } from '@/lib/local-history';
 import ProviderSelector from './ProviderSelector';
 import TTSSelector from './TTSSelector';
@@ -151,6 +152,13 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       previous.map(item => item.id === entry.id ? { ...item, help } : item));
     update({ ...entry.help, loading: true, failed: false });
     let translation = entry.help;
+    const history = messagesRef.current;
+    const index = history.findLastIndex(m => m.role === 'assistant' && m.content === entry.text);
+    const prior = history.slice(0, Math.max(0, index)).filter(m => m.role === 'user');
+    const source = prior.findLast(m => m.content.startsWith('[Texto para analizar]:'));
+    const last = prior.at(-1);
+    const context = [source, last !== source ? last : undefined].flatMap(m =>
+      m ? [{ role: m.role, content: m.content.slice(0, 1800) }] : []);
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const response = await fetch('/api/cascade', {
@@ -159,7 +167,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
           signal: AbortSignal.timeout(45000),
           body: JSON.stringify({
             step: 'hint', sessionToken, level: levelRef.current, suggest, retry: attempt > 0,
-            messages: [{ role: 'assistant', content: entry.text }],
+            messages: [...context, { role: 'assistant', content: entry.text }],
           }),
         });
         if ([400, 401, 429].includes(response.status)) break;
@@ -177,7 +185,8 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       }
       if (sessionTokenRef.current !== sessionToken) break;
     }
-    update({ ...translation, loading: false, failed: true });
+    update({ ...translation, loading: false, failed: true,
+      starter: suggest ? sentenceStarter(entry.text, context.map(m => m.content).join(' ')) : undefined });
   }, [suggest]);
 
   const showCoach = useCallback((text: string) => {
@@ -372,7 +381,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
   }, [password, provider, remember]);
 
   const requestFeedback = useCallback((messages: ChatMessage[]) => {
-    const userTurns = messages.filter((message) => message.role === 'user');
+    const userTurns = messages.filter(m => m.role === 'user' && !m.content.startsWith('[Texto para analizar]:'));
     if (userTurns.length === 0) {
       setFeedbackStatus('empty');
       setFeedback(null);
@@ -385,31 +394,11 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
     setFeedback(null);
     setFeedbackError(null);
 
-    void fetch('/api/feedback', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        password: passwordRef.current,
-        messages,
-      }),
-    })
-      .then(async (res) => {
-        const body = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          throw new Error(body.error ?? `feedback_failed_${res.status}`);
-        }
-        return body as { review: LanguageReview };
-      })
-      .then((body) => {
-        if (gen !== feedbackGenRef.current) return;
-        setFeedback(body.review);
-        setFeedbackStatus('ready');
-      })
-      .catch((err) => {
-        if (gen !== feedbackGenRef.current) return;
-        setFeedbackError(err instanceof Error ? err.message : 'feedback_failed');
-        setFeedbackStatus('error');
-      });
+    void getFeedback(passwordRef.current, messages).then(review => {
+      if (gen !== feedbackGenRef.current) return;
+      setFeedback(review);
+      setFeedbackStatus('ready');
+    });
   }, []);
 
   const endSession = useCallback(() => {
@@ -554,7 +543,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
         </>
       )}
 
-      {state === 'history' && <PracticeHistory close={() => setState('idle')} />}
+      {state === 'history' && <PracticeHistory password={password} close={() => setState('idle')} />}
 
       {state === 'connecting' && <p>Conectando…</p>}
 
