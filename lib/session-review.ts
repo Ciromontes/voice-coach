@@ -1,3 +1,4 @@
+import { spokenTurns } from './review-turns';
 import { config, SESSION_REVIEW_PROMPT } from '@/lib/config';
 import type { ChatMessage } from '@/lib/providers/types';
 import type { LanguageReview } from '@/types/session';
@@ -54,7 +55,6 @@ export function extractJsonObject(raw: string): unknown {
     if (sliced !== null) return sliced;
   }
 
-  console.error('[session-review] El revisor no devolvió JSON válido. Texto crudo:', raw);
   throw new Error('El revisor no devolvió JSON válido');
 }
 
@@ -66,87 +66,55 @@ function asStringArray(value: unknown, max: number): string[] {
     .slice(0, max);
 }
 
-function parseReview(raw: unknown): LanguageReview {
-  if (!raw || typeof raw !== 'object') {
-    throw new Error('El revisor devolvió un objeto vacío');
+function parseReview(raw: unknown, turns: ReturnType<typeof spokenTurns>): LanguageReview {
+  const data = raw as Partial<LanguageReview> | null;
+  const rows: unknown[] = Array.isArray(data?.improvements) ? data.improvements : [];
+  const used = new Set<number>();
+  const improvements: LanguageReview['improvements'] = [];
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue;
+    const { turn, improved, note } = row as Record<string, unknown>;
+    const source = turns.find(t => t.turn === Number(turn));
+    if (!source || used.has(source.turn) || typeof improved !== 'string' || !improved.trim()
+      || improved.trim() === source.original || typeof note !== 'string' || !note.trim()) continue;
+    used.add(source.turn);
+    improvements.push({ question: source.question, original: source.original,
+      improved: improved.trim(), note: note.trim() });
+    if (improvements.length === 3) break;
   }
-  const data = raw as Record<string, unknown>;
-  const improvementsRaw = Array.isArray(data.improvements) ? data.improvements : [];
-  const improvements = improvementsRaw
-    .map((item) => {
-      if (!item || typeof item !== 'object') return null;
-      const row = item as Record<string, unknown>;
-      const original = typeof row.original === 'string' ? row.original.trim() : '';
-      const improved = typeof row.improved === 'string' ? row.improved.trim() : '';
-      const note = typeof row.note === 'string' ? row.note.trim() : '';
-      if (!original && !improved && !note) return null;
-      return { original, improved, note };
-    })
-    .filter((item): item is LanguageReview['improvements'][number] => item !== null)
-    .slice(0, 3);
-
-  const closing = typeof data.closing === 'string' ? data.closing.trim() : '';
-
-  return {
-    strengths: asStringArray(data.strengths, 3),
-    improvements,
-    closing,
-  };
+  if (!improvements.length) throw Error('Faltan correcciones válidas');
+  return { strengths: asStringArray(data?.strengths, 3), improvements,
+    closing: typeof data?.closing === 'string' ? data.closing.trim() : '' };
 }
 
-function formatTranscript(messages: ChatMessage[]): string {
-  return messages
-    .filter((message) => message.role === 'user' || message.role === 'assistant')
-    .map((message) => {
-      const speaker = message.role === 'user' ? 'Usuario' : 'Coach';
-      return `${speaker}: ${message.content}`;
-    })
-    .join('\n\n');
-}
-
-/**
- * Revisión de idioma al cerrar la sesión. Usa el modelo de texto NVIDIA configurado
- * (el mismo que el coach en cascada). No persiste el transcript.
- */
 export async function reviewSession(messages: ChatMessage[]): Promise<LanguageReview> {
-  const transcript = formatTranscript(messages);
-  if (!transcript) {
-    throw new Error('No hay transcript para revisar');
+  const turns = spokenTurns(messages);
+  if (!turns.length) throw Error('No hay respuestas para revisar');
+  const model = config.nvidia.chatModel;
+  const apiKey = config.nvidia.apiKey();
+  for (const attempt of [0, 1]) {
+    try {
+      const response = await fetch(config.nvidia.baseUrl + '/chat/completions', {
+        method: 'POST', signal: AbortSignal.timeout(13000),
+        headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model, temperature: 0.2, max_tokens: 2200,
+          ...(model === 'nvidia/nemotron-3.5-lightning-30b-a3b'
+            ? { chat_template_kwargs: { enable_thinking: false } } : {}),
+          messages: [
+            { role: 'system', content: SESSION_REVIEW_PROMPT +
+              (attempt ? ' Prioriza una corrección completa y breve. Entrega el JSON sin preámbulos.' : '') },
+            { role: 'user', content: JSON.stringify(attempt ? turns.slice(-3) : turns) },
+          ],
+        }),
+      });
+      if (!response.ok) {
+        if (response.status < 500) break;
+        continue;
+      }
+      const content = extractMessageContent(await response.json()).trim();
+      if (content) return parseReview(extractJsonObject(content), turns);
+    } catch { /* Un reintento acotado ante errores transitorios o respuestas incompletas. */ }
   }
-
-  const requestBody = {
-    model: config.nvidia.chatModel,
-    messages: [
-      { role: 'system', content: SESSION_REVIEW_PROMPT },
-      {
-        role: 'user',
-        content: `Transcript de la sesión:\n\n${transcript}`,
-      },
-    ],
-    temperature: 0.3,
-    max_tokens: 1600,
-  };
-
-  const response = await fetch(`${config.nvidia.baseUrl}/chat/completions`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${config.nvidia.apiKey()}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(requestBody),
-  });
-
-  if (!response.ok) {
-    throw new Error(`NVIDIA review failed (${response.status}): ${await response.text()}`);
-  }
-
-  const data = (await response.json()) as {
-    choices?: Array<{ message?: { content?: unknown } }>;
-  };
-  const content = extractMessageContent(data).trim();
-  if (!content) {
-    throw new Error('El revisor no devolvió contenido');
-  }
-
-  return parseReview(extractJsonObject(content));
+  throw Error('No se pudo completar la revisión');
 }

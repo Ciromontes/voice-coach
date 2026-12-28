@@ -1,9 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { levels, type Level } from '@/lib/practice';
+import { levels, sentenceStarter, type Level } from '@/lib/practice';
 import { AudioCapture, type RecordingState } from '@/lib/audio-capture';
 import PracticeHistory from './PracticeHistory';
+import { getFeedback } from '@/lib/review-turns';
 import { savePractice } from '@/lib/local-history';
 import ProviderSelector from './ProviderSelector';
 import TTSSelector from './TTSSelector';
@@ -32,7 +33,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
   const levelRef = useRef(level);
   levelRef.current = level;
   const [state, setState] = useState<SessionState>('idle');
-  const [recordingState, setRecordingState] = useState<RecordingState>('idle');
+  const [recordingState, setRecordingState] = useState<RecordingState | 'opening'>('idle');
   const [subtitles, setSubtitles] = useState<SubtitleEntry[]>([]);
   const [pastedText, setPastedText] = useState('');
   const [editorOpen, setEditorOpen] = useState(false);
@@ -151,6 +152,13 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       previous.map(item => item.id === entry.id ? { ...item, help } : item));
     update({ ...entry.help, loading: true, failed: false });
     let translation = entry.help;
+    const history = messagesRef.current;
+    const index = history.findLastIndex(m => m.role === 'assistant' && m.content === entry.text);
+    const prior = history.slice(0, Math.max(0, index)).filter(m => m.role === 'user');
+    const source = prior.findLast(m => m.content.startsWith('[Texto para analizar]:'));
+    const last = prior.at(-1);
+    const context = [source, last !== source ? last : undefined].flatMap(m =>
+      m ? [{ role: m.role, content: m.content.slice(0, 1800) }] : []);
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const response = await fetch('/api/cascade', {
@@ -159,7 +167,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
           signal: AbortSignal.timeout(45000),
           body: JSON.stringify({
             step: 'hint', sessionToken, level: levelRef.current, suggest, retry: attempt > 0,
-            messages: [{ role: 'assistant', content: entry.text }],
+            messages: [...context, { role: 'assistant', content: entry.text }],
           }),
         });
         if ([400, 401, 429].includes(response.status)) break;
@@ -177,7 +185,8 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       }
       if (sessionTokenRef.current !== sessionToken) break;
     }
-    update({ ...translation, loading: false, failed: true });
+    update({ ...translation, loading: false, failed: true,
+      starter: suggest ? sentenceStarter(entry.text, context.map(m => m.content).join(' ')) : undefined });
   }, [suggest]);
 
   const showCoach = useCallback((text: string) => {
@@ -297,6 +306,40 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
     }
   }, [playCoachAudio, synthesizeCoachAudio, showCoach, remember, recordMe]);
 
+  const releaseMic = useCallback(() => {
+    const capture = audioCaptureRef.current;
+    audioCaptureRef.current = null;
+    if (!capture) return;
+    capture.onStateChange = undefined;
+    capture.onAudioReady = undefined;
+    capture.onError = undefined;
+    capture.stop();
+  }, []);
+
+  const beginRecording = async () => {
+    if (recordingState !== 'idle' || !sessionTokenRef.current) return;
+    releaseMic();
+    setError(null);
+    setRecordingState('opening');
+    audioElementRef.current?.pause();
+    const capture = new AudioCapture({ autoDetectSilence: false });
+    audioCaptureRef.current = capture;
+    capture.onStateChange = setRecordingState;
+    capture.onAudioReady = handleAudioBlob;
+    capture.onError = setError;
+    try {
+      await capture.start();
+      // El usuario puede cancelar o terminar la sesión durante el permiso.
+      if (audioCaptureRef.current !== capture) return capture.stop();
+      capture.startRecording();
+    } catch (err) {
+      if (audioCaptureRef.current !== capture) return;
+      releaseMic();
+      setRecordingState('idle');
+      setError(err instanceof Error ? err.message : 'No se pudo iniciar la grabación.');
+    }
+  };
+
   const startSession = useCallback(async () => {
     setState('connecting');
     setError(null);
@@ -322,23 +365,6 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       } else {
         sessionTokenRef.current = session.sessionToken;
         messagesRef.current = [];
-
-        const capture = new AudioCapture({
-          autoDetectSilence: false,
-          silenceThreshold: 3000,
-          volumeThreshold: 15,
-        });
-
-        capture.onStateChange = (recState) => {
-          setRecordingState(recState);
-        };
-
-        capture.onAudioReady = async (blob, mimeType) => {
-          await handleAudioBlob(blob, mimeType);
-        };
-
-        await capture.start();
-        audioCaptureRef.current = capture;
       }
 
       const now = Date.now();
@@ -352,10 +378,10 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       setError(err instanceof Error ? err.message : 'unknown_error');
       setState('idle');
     }
-  }, [password, provider, handleAudioBlob, remember]);
+  }, [password, provider, remember]);
 
   const requestFeedback = useCallback((messages: ChatMessage[]) => {
-    const userTurns = messages.filter((message) => message.role === 'user');
+    const userTurns = messages.filter(m => m.role === 'user' && !m.content.startsWith('[Texto para analizar]:'));
     if (userTurns.length === 0) {
       setFeedbackStatus('empty');
       setFeedback(null);
@@ -368,41 +394,15 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
     setFeedback(null);
     setFeedbackError(null);
 
-    void fetch('/api/feedback', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        password: passwordRef.current,
-        messages,
-      }),
-    })
-      .then(async (res) => {
-        const body = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          throw new Error(body.error ?? `feedback_failed_${res.status}`);
-        }
-        return body as { review: LanguageReview };
-      })
-      .then((body) => {
-        if (gen !== feedbackGenRef.current) return;
-        setFeedback(body.review);
-        setFeedbackStatus('ready');
-      })
-      .catch((err) => {
-        if (gen !== feedbackGenRef.current) return;
-        setFeedbackError(err instanceof Error ? err.message : 'feedback_failed');
-        setFeedbackStatus('error');
-      });
+    void getFeedback(passwordRef.current, messages).then(review => {
+      if (gen !== feedbackGenRef.current) return;
+      setFeedback(review);
+      setFeedbackStatus('ready');
+    });
   }, []);
 
   const endSession = useCallback(() => {
-    if (audioCaptureRef.current) {
-      audioCaptureRef.current.onStateChange = undefined;
-      audioCaptureRef.current.onAudioReady = undefined;
-      audioCaptureRef.current.stop();
-      audioCaptureRef.current = null;
-    }
-
+    releaseMic();
     audioElementRef.current?.pause();
     if (audioElementRef.current?.src) URL.revokeObjectURL(audioElementRef.current.src);
     audioElementRef.current = null;
@@ -415,7 +415,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
     setStartedAt(null);
     setState('ended');
     requestFeedback(transcript);
-  }, [requestFeedback]);
+  }, [requestFeedback, releaseMic]);
 
   const copyConversation = useCallback(() => {
     const text = subtitles
@@ -491,13 +491,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
     }
   }, [pastedText, playCoachAudio, synthesizeCoachAudio, showCoach]);
 
-  useEffect(() => {
-    return () => {
-      if (audioCaptureRef.current) {
-        audioCaptureRef.current.stop();
-      }
-    };
-  }, []);
+  useEffect(() => releaseMic, [releaseMic]);
 
   const resetToIdle = () => {
     feedbackGenRef.current += 1;
@@ -549,7 +543,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
         </>
       )}
 
-      {state === 'history' && <PracticeHistory close={() => setState('idle')} />}
+      {state === 'history' && <PracticeHistory password={password} close={() => setState('idle')} />}
 
       {state === 'connecting' && <p>Conectando…</p>}
 
@@ -574,7 +568,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
                 rows={firstTurn ? 5 : 2}
               />
               <div className="editor-actions">
-                {firstTurn && <small>También puedes empezar hablando.</small>}
+                {firstTurn && <small>Pulsa «Toca para hablar» y luego «Detener y enviar».</small>}
                 {!firstTurn && <button onClick={() => setEditorOpen(false)}>Cerrar</button>}
                 <button className="primary-action" onClick={sendPastedText} disabled={!pastedText.trim()}>
                   Enviar texto
@@ -589,10 +583,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
               {!showEditor && (
                 <button onClick={() => setEditorOpen(true)}>{pastedText ? 'Ver borrador' : '+ Texto'}</button>
               )}
-              <button className="primary-action" onClick={() => {
-                audioElementRef.current?.pause();
-                audioCaptureRef.current?.startRecording();
-              }}>
+              <button className="primary-action" onClick={beginRecording}>
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
                   <rect x="9" y="2" width="6" height="13" rx="3" />
                   <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8" />
@@ -600,9 +591,13 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
                 Toca para hablar
               </button>
             </>}
+            {recordingState === 'opening' && <>
+              <span role="status">Conectando micrófono…</span>
+              <button onClick={() => { releaseMic(); setRecordingState('idle'); }}>Cancelar</button>
+            </>}
             {recordingState === 'recording' && (
               <button className="stop-recording" onClick={() => audioCaptureRef.current?.stopRecording()}>
-                ■ Detener grabación
+                ■ Detener y enviar
               </button>
             )}
             {recordingState === 'processing' && (

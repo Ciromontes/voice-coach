@@ -25,12 +25,12 @@ export default function PracticeHelp({ entry, suggest, retry }: Props) {
       {help?.loading && <small>{help.questionEs ? 'Preparando ejemplo…' : 'Traduciendo…'}</small>}
       {suggest && (
         <details>
-          <summary>Ver una posible respuesta</summary>
-          {help?.answers?.length ? <BilingualLines pairs={help.answers} /> : <p>{help?.loading ? 'Preparando ejemplo…' : 'Ejemplo no disponible.'}</p>}
+          <summary>{help?.starter ? 'Una idea para empezar' : 'Ver una posible respuesta'}</summary>
+          {help?.answers?.length ? <BilingualLines pairs={help.answers} /> : help?.starter ? <BilingualLines pairs={[help.starter]} /> : <p>{help?.loading ? 'Preparando ejemplo…' : 'Ejemplo no disponible.'}</p>}
         </details>
       )}
       {help?.failed && <>
-        <small>{help.questionEs ? 'Falta el ejemplo.' : 'No se pudo obtener la traducción.'}</small>
+        {!help.questionEs && <small>Traducción pendiente.</small>}
         {retry && <button onClick={() => retry(entry)}>Reintentar</button>}
       </>}
     </section>

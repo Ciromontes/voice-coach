@@ -42,6 +42,7 @@ export default function SessionFeedback({ status, review, error }: Props) {
             background: '#12151a',
           }}
         >
+          {review.partial && <p>Revisión local limitada a la transcripción.</p>}
           {review.strengths.length > 0 && (
             <div style={{ marginBottom: '1rem' }}>
               <h4 style={{ margin: '0 0 0.4rem' }}>Qué dijiste bien</h4>
@@ -61,7 +62,7 @@ export default function SessionFeedback({ status, review, error }: Props) {
               <ul style={{ margin: 0, paddingLeft: '1.2rem' }}>
                 {review.improvements.map((item, index) => (
                   <li key={`improve-${index}`} style={{ marginBottom: '0.75rem' }}>
-                    {item.note && <div>{item.note}</div>}
+                    {item.question && <div>El coach preguntó <em>{item.question}</em></div>}
                     {item.original && (
                       <div style={{ color: '#bbb', fontSize: '0.9rem', marginTop: '0.2rem' }}>
                         Dijiste: <em>{item.original}</em>
@@ -69,9 +70,10 @@ export default function SessionFeedback({ status, review, error }: Props) {
                     )}
                     {item.improved && (
                       <div style={{ color: '#c9f', fontSize: '0.9rem' }}>
-                        Mejor: <em>{item.improved}</em>
+                        Una forma más natural sería <em>{item.improved}</em>
                       </div>
                     )}
+                    {item.note && <div>{item.note}</div>}
                   </li>
                 ))}
               </ul>
