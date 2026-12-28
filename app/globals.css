@@ -215,3 +215,12 @@ main:has(.live-session) h1 {
 .english-only .language-pair [lang="es"] { display: none; }
 .source-text { white-space: pre-wrap; }
 .source-text summary { color: #a3ebdc; cursor: pointer; }
+
+.pause-hint {
+  flex: none;
+  padding: .6rem .85rem;
+  border-left: 3px solid #79d6c1;
+  background: #13212b;
+  overflow-wrap: anywhere;
+}
+.pause-hint small { color: #acebdf; }

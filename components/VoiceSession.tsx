@@ -33,6 +33,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
   const levelRef = useRef(level);
   levelRef.current = level;
   const [state, setState] = useState<SessionState>('idle');
+  const [paused, setPaused] = useState(false);
   const [recordingState, setRecordingState] = useState<RecordingState | 'opening'>('idle');
   const [subtitles, setSubtitles] = useState<SubtitleEntry[]>([]);
   const [pastedText, setPastedText] = useState('');
@@ -312,6 +313,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
     if (!capture) return;
     capture.onStateChange = undefined;
     capture.onAudioReady = undefined;
+    capture.onPause = undefined;
     capture.onError = undefined;
     capture.stop();
   }, []);
@@ -326,6 +328,8 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
     audioCaptureRef.current = capture;
     capture.onStateChange = setRecordingState;
     capture.onAudioReady = handleAudioBlob;
+    setPaused(false);
+    if (suggest) capture.onPause = setPaused;
     capture.onError = setError;
     try {
       await capture.start();
@@ -506,6 +510,12 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
     setState('idle');
   };
 
+  const lastCoach = subtitles.at(-1);
+  const hint = paused && suggest && recordingState === 'recording' && lastCoach?.speaker === 'coach'
+    ? lastCoach.help?.starter ?? sentenceStarter(lastCoach.text, subtitles.findLast(e => e.sourceText)?.sourceText ?? '')
+    : null;
+  const opening = lastCoach?.help?.answers?.[0]?.en.split(/\s+/);
+
   return (
     <div>
       {state === 'idle' && (
@@ -578,6 +588,10 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
           )}
 
           {error && <div role="alert">{error}</div>}
+          {hint && <aside className="pause-hint">
+            <small>Si necesitas una pista</small>
+            <div lang="en">{opening && opening.length > 5 ? opening.slice(0, 4).join(' ') + '…' : hint.en}</div>
+          </aside>}
           <footer className="voice-controls">
             {recordingState === 'idle' && <>
               {!showEditor && (

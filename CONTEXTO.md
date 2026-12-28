@@ -25,3 +25,11 @@ Base de producción d5bda3e, conservada en backup/2026-12-27-antes-coach. La ram
 Las ayudas reciben contexto y admiten un inicio de frase si no se obtiene una respuesta completa. El repaso relaciona las preguntas reales con las respuestas del estudiante, excluye el texto pegado y ofrece una revisión local parcial ante fallos. En Mis prácticas se puede solicitar una revisión faltante sin enviar grabaciones. El repaso normal sigue siendo local. No hay migración de IndexedDB.
 
 Verificaciones previas a producción: compilación, 13 pruebas, controles de JSON y vigencia del token. Prueba con Chromium, entrada simulada y API simulada para validar el reintento, guardado y reproducción después de recargar. Comprobar la respuesta del modelo en vivo en la siguiente práctica y verificar el estado de Vercel en GitHub. Para revertir, recuperar el árbol del respaldo en un nuevo commit sin reescribir el historial.
+
+## Diálogo natural · versión posterior a f76cf2f
+
+Respaldo de producción en backup/antes-dialogo-f76cf2f. La rama feat/dialogo-natural actualiza el diálogo sin cambiar de proveedor de voz ni de almacenamiento. El servidor conserva el historial, detecta peticiones de aclaración y respuestas repetidas y evita encadenar preguntas. El análisis de repeticiones toma como referencia las últimas cinco intervenciones del coach desde la lectura más reciente. Si el modelo insiste en preguntar, conserva el comentario útil o pide una reformulación una vez. Los ejemplos de conversación deben ser hipotéticos y ajustarse al tema.
+
+Al grabar con sugerencias activas, la app usa el nivel de audio en el navegador para mostrar una pista visual tras 5,5 segundos de silencio. La pista se oculta al volver la señal. No transcribe en vivo ni activa el envío automático. El resumen debe conservar el significado de las palabras del alumno.
+
+Compilación, 19 pruebas y comprobaciones de JSON y token correctas. Chromium con audio y proveedores simulados verificó la pista, el modo sin sugerencias, el envío, el guardado y el repaso. Falta observar en uso real la calidad del modelo y la sensibilidad a ruido de fondo.
