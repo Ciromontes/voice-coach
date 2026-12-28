@@ -62,7 +62,7 @@ export default function SessionFeedback({ status, review, error }: Props) {
               <ul style={{ margin: 0, paddingLeft: '1.2rem' }}>
                 {review.improvements.map((item, index) => (
                   <li key={`improve-${index}`} style={{ marginBottom: '0.75rem' }}>
-                    {item.question && <div>El coach preguntó <em>{item.question}</em></div>}
+                    {item.question && <div>El coach dijo <em>{item.question}</em></div>}
                     {item.original && (
                       <div style={{ color: '#bbb', fontSize: '0.9rem', marginTop: '0.2rem' }}>
                         Dijiste: <em>{item.original}</em>

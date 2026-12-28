@@ -71,7 +71,7 @@ export default function PracticeHistory({ close, password }: { close: () => void
         {record.feedback && <SessionFeedback status="ready" review={record.feedback} error={null} />}
         {(!record.feedback?.improvements.length || record.feedback.partial) &&
           spokenTurns(reviewMessages(record.entries)).length > 0 && <div>
-            <p>Para revisar tu inglés se enviarán las preguntas y tus respuestas escritas al proveedor, sin audios ni texto del día.</p>
+            <p>Para revisar tu inglés se enviarán las intervenciones del coach y tus respuestas transcritas al proveedor, sin audios ni texto del día.</p>
             <button disabled={busy} onClick={() => review(record)}>
               {busy ? 'Revisando…' : 'Revisar mis respuestas'}
             </button>

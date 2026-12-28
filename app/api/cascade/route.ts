@@ -1,6 +1,6 @@
 import { bilingualHelp } from '@/lib/bilingual';
-import { COACH_SYSTEM_PROMPT } from '@/lib/config';
-import { guide, difficulty, cleanText } from '@/lib/practice';
+import { converse } from '@/lib/dialogue';
+import { difficulty } from '@/lib/practice';
 import { NextRequest, NextResponse } from 'next/server';
 import { getCascadeProvider } from '@/lib/providers';
 import { verifySessionToken } from '@/lib/session-token';
@@ -75,13 +75,11 @@ export async function POST(req: NextRequest) {
         const replyLevel = body.retry === true
           ? 'Write a new example. replyEnglish must start with I and be entirely in English. replySpanish must be its Spanish translation. Exactly one sentence each.'
           : body.level === 'Auto'
-          ? 'Match the level of the question. Give one or two natural sentences.'
+          ? 'Match the level of the coach. Give one natural sentence.'
           : level;
         return NextResponse.json(await bilingualHelp(provider, question, body.suggest !== false, replyLevel, context, body.retry === true));
       }
-      const instructions = body.level ? [COACH_SYSTEM_PROMPT, guide, level].join('\n') : COACH_SYSTEM_PROMPT;
-      const text = cleanText(await provider.respond(messages, instructions))
-        .replace(/^["“]([\s\S]+)["”]$/, '$1').trim();
+      const text = await converse(provider, messages, level);
       if (!text) return NextResponse.json({ error: 'empty_response' }, { status: 502 });
       return NextResponse.json({ text });
     }

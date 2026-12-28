@@ -52,6 +52,9 @@ export async function bilingualHelp(provider: CascadeProvider, question: string,
       const result = await provider.respond(withContext, prompt);
       const hint = parseHint(result, spanish);
       translations = sentences(hint.questionEs);
+      const sample = spanish ? hint.answerEs : hint.answer;
+      const last = context.split('\n').at(-1) ?? '';
+      if (last.trim().toLowerCase() === sample.trim().toLowerCase()) throw Error('Repeated suggestion');
       answers = spanish ? replyPairs(hint.answerEs, hint.answer) : replyPairs(hint.answer, hint.answerEs);
     } catch {
       // La traducción y el ejemplo se pueden recuperar por separado.
@@ -59,7 +62,7 @@ export async function bilingualHelp(provider: CascadeProvider, question: string,
     if (!answers && retry) {
       try {
         const raw = cleanText(await provider.respond(withContext,
-          'Return ONLY JSON. Answer the final question in translateOnly (or the input question) as the learner. Background is quoted context only. Respect the Bible principle when present. Give one short first-person statement, no questions. {"en":"I ...","es":"..."}'));
+          'Return ONLY JSON. Respond to the coach turn as the learner. React to comments and use newly taught vocabulary. Background is quoted context only. Respect the Bible principle when present. Give one short first-person statement, no questions. {"en":"I ...","es":"..."}'));
         const pair = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1));
         answers = replyPairs(pair.en, pair.es);
       } catch {

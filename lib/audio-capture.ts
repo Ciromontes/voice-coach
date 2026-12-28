@@ -37,6 +37,9 @@ export class AudioCapture {
   /** Callback cuando cambia el estado de grabación */
   onStateChange?: (state: RecordingState) => void;
 
+  /** Solo ayuda visual. No detiene la grabación ni transmite datos. */
+  onPause?: (paused: boolean) => void;
+
   onError?: (message: string) => void;
 
   private fail(message: string) {
@@ -138,6 +141,7 @@ export class AudioCapture {
       this.startVAD();
     }
 
+    if (!this.options.autoDetectSilence && this.onPause) this.watchPauses();
     console.log('[AudioCapture] Grabación iniciada');
   }
 
@@ -184,6 +188,38 @@ export class AudioCapture {
 
   }
 
+  private watchPauses() {
+    if (!this.mediaStream || typeof AudioContext === 'undefined') return;
+    try {
+      const context = this.audioContext = new AudioContext();
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 2048;
+      context.createMediaStreamSource(this.mediaStream).connect(analyser);
+      void context.resume().catch(() => undefined);
+      const samples = new Float32Array(analyser.fftSize);
+      let quietSince = performance.now();
+      let visible = false;
+      this.vadCheckInterval = setInterval(() => {
+        const now = performance.now();
+        if (context.state !== 'running') {
+          quietSince = now;
+          return;
+        }
+        analyser.getFloatTimeDomainData(samples);
+        let power = 0;
+        for (const sample of samples) power += sample * sample;
+        if (Math.sqrt(power / samples.length) > 0.009) quietSince = now;
+        const paused = now - quietSince >= 5500;
+        if (visible !== paused) {
+          visible = paused;
+          this.onPause?.(paused);
+        }
+      }, 120);
+    } catch {
+      // Si falla Web Audio, MediaRecorder sigue funcionando en modo manual.
+    }
+  }
+
   /** Monitorear volumen y detectar silencio (VAD simple) */
   private startVAD(): void {
     if (!this.analyser) return;
@@ -215,6 +251,7 @@ export class AudioCapture {
   }
 
   private stopVAD(): void {
+    this.onPause?.(false);
     if (this.vadCheckInterval) {
       clearInterval(this.vadCheckInterval);
       this.vadCheckInterval = null;
