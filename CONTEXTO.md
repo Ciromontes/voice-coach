@@ -41,3 +41,11 @@ Respaldo en backup/antes-niveles-1bb7a3c. La rama feat/practica-por-nivel limita
 En el editor, elegir Lectura o Mi respuesta determina si el texto es material de referencia o una intervención evaluable. La copia conserva la lectura original. El cierre automático espera al borrador, la grabación, el procesamiento y el audio en curso. Una entrega tardía se autentica de nuevo sin abrir otro turno en pantalla. Terminar sigue siendo un cierre manual inmediato. Ante un fallo de síntesis se puede cambiar de voz y reintentar el mismo turno. No se cambiaron claves, servicios, modelos de voz ni esquema de IndexedDB.
 
 Verificación local con 25 pruebas, compilación y Chromium con reloj, audio y proveedores simulados. Se probaron tres cierres, historial y recuperación de voz. Pendiente evaluar conversaciones reales con la misma lectura en los tres niveles y confirmar disponibilidad por proveedor.
+
+## 2027 · Calendario de lecturas bíblicas
+
+Rama feat/lectura-diaria-2027, respaldo backup/antes-calendario-a5adcf0. La pantalla de inicio importa en el navegador la edición española de 2027 y comprueba fechas, versículos y referencias de las 365 lecturas. El archivo y las lecturas extraídas no forman parte del repositorio. El calendario se guarda en localStorage por navegador y dominio. Solo se envía al coach la lectura elegida al iniciar esa práctica. Quitar el calendario no elimina las prácticas de IndexedDB. La conversación manual sigue disponible.
+
+Se puede practicar la misma fecha con objetivos distintos (reflexionar, aplicar, explicar) y niveles diferentes. La lectura en español se utiliza como material de estudio para hablar en inglés. El historial conserva el objetivo y la fecha de lectura. Para otras ediciones, comprobar estructura, tipografía y calendario antes de habilitarlas.
+
+Se verificó el PDF de 130 páginas con Chromium, la persistencia, la selección de fecha y el repaso. Se comprobaron 1.095 combinaciones de día y nivel con proveedor simulado, además de la batería de 28 pruebas. Esto valida la entrada al modelo. La calidad de las respuestas requiere prácticas reales.

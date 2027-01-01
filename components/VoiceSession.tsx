@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { levels, sentenceStarter, type Level } from '@/lib/practice';
 import { AudioCapture, type RecordingState } from '@/lib/audio-capture';
+import DailyPractice from './DailyPractice';
+import { focusOptions, type PracticeDay } from '@/lib/daily';
 import PracticeHistory from './PracticeHistory';
 import { getFeedback } from '@/lib/review-turns';
 import { savePractice } from '@/lib/local-history';
@@ -78,6 +80,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
     return () => { current = false; };
   }, [savedSession, subtitles, feedback, voiceName, level, suggest]);
 
+  const dailyRef = useRef<PracticeDay | null>(null);
   const sessionTokenRef = useRef<string | null>(null);
   const messagesRef = useRef<ChatMessage[]>([]);
   const audioCaptureRef = useRef<AudioCapture | null>(null);
@@ -224,7 +227,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       method: 'POST', signal: AbortSignal.timeout(40000),
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sessionToken: token, step: 'respond',
-        level: levelRef.current, messages: messagesRef.current }),
+        level: levelRef.current, focus: dailyRef.current?.focus, messages: messagesRef.current }),
     });
     if (!res.ok) throw Error('El coach no pudo responder. Tu intervención quedó en la conversación.');
     const { text, effectiveLevel } = await res.json();
@@ -298,7 +301,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
     }
   };
 
-  const startSession = useCallback(async () => {
+  const startSession = useCallback(async (day?: PracticeDay) => {
     setState('connecting');
     setError(null);
     try {
@@ -334,13 +337,27 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       setSavedSession(remember ? { id: crypto.randomUUID(), started: now } : undefined);
       startedAtRef.current = now;
       setStartedAt(now);
+      dailyRef.current = day ?? null;
       setState('active');
+      if (day) {
+        setAsReading(false);
+        setRecordingState('processing');
+        messagesRef.current.push({role:'user', content: '[Texto para analizar]: ' + day.source});
+        setSubtitles([{id: 'daily-' + now, speaker: 'user', text: day.source, sourceText: day.source,
+          goal: focusOptions[day.focus], timestamp: 0, isFinal: true}]);
+        try { await respond(session.sessionToken); }
+        catch {
+          if (startedAtRef.current === now) setError('No llegó la primera respuesta. Puedes comenzar hablando sobre la lectura.');
+        } finally {
+          if (startedAtRef.current === now) setRecordingState('idle');
+        }
+      }
     } catch (err) {
       startedAtRef.current = null;
       setError(err instanceof Error ? err.message : 'unknown_error');
       setState('idle');
     }
-  }, [password, provider, remember]);
+  }, [password, provider, remember, respond]);
 
   const requestFeedback = useCallback((messages: ChatMessage[]) => {
     const userTurns = messages.filter(m => m.role === 'user' && !m.content.startsWith('[Texto para analizar]:'));
@@ -406,6 +423,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
     try {
       const token = await finalToken();
       if (!token) return;
+      if (asReading) dailyRef.current = null;
       messagesRef.current.push({ role: 'user', content: asReading ? '[Texto para analizar]: ' + text : text });
       const entry: SubtitleEntry = { id: 'user-text-' + Date.now(), speaker: 'user',
         sourceText: asReading ? text : undefined, text, isFinal: true, timestamp: elapsedMs() };
@@ -483,7 +501,9 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
               <small>Incluye el texto que pegues. Quien use este perfil del navegador podrá acceder al historial.</small>
             </>}
           </div>
-          <button onClick={startSession}>Iniciar sesión de práctica</button>
+          <DailyPractice start={startSession} />
+          <button onClick={() => startSession()}>Iniciar sesión de práctica</button>
+          <small> · Conversación libre o texto manual</small>
         </>
       )}
 

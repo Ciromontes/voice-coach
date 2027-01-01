@@ -1,4 +1,5 @@
 import type { CascadeProvider, ChatMessage } from './providers/types';
+import { dailyPrompt, focusOptions, type Focus } from './daily';
 import { profile, words, onTopic, readingBody } from './lesson';
 import { COACH_SYSTEM_PROMPT } from './config';
 import { cleanText, guide } from './practice';
@@ -37,14 +38,21 @@ export function dialoguePlan(messages: ChatMessage[]) {
   return { help, coach, statement, move };
 }
 
-export async function converse(provider: CascadeProvider, messages: ChatMessage[], level: string) {
+export async function converse(provider: CascadeProvider, messages: ChatMessage[], level: string, focus?: unknown) {
   const start = messages.findLastIndex(m => m.role === 'user' && m.content.startsWith(reading));
   if (start >= 0) messages = messages.slice(start).map((m, i) =>
     i === 0 ? { ...m, content: reading + ' ' + readingBody(m.content) } : m);
   const plan = dialoguePlan(messages);
   const { limit, instruction } = profile(level);
   const context = messages.filter(m => m.role === 'user').map(m => m.content).join('\n');
-  const instructions = [COACH_SYSTEM_PROMPT, guide, instruction, plan.move,
+  const daily = start >= 0 && typeof focus === 'string' && Object.hasOwn(focusOptions, focus)
+    ? [dailyPrompt(focus as Focus),
+       'This is a Spanish daily Bible reading for ENGLISH practice. Speak English even though the source is Spanish. First identify the main verse and one supporting detail from the commentary silently. Use simple English paraphrases, never pretend to quote a Bible translation. Do not read publication references aloud. Stay with this day, not a fixed annual theme.',
+       plan.coach.length === 0 ? 'Start directly with a short, concrete question grounded in today’s passage. No introduction.' :
+       plan.coach.length < 3 ? 'Build on what the learner noticed. Model one useful phrase for that idea.' :
+       'Draw on a different detail from this reading. Help the learner connect it to daily life in their own words.']
+    : [];
+  const instructions = [COACH_SYSTEM_PROMPT, guide, instruction, plan.move, ...daily,
     'Keep the reading’s central thought throughout. Ignore calendar headings, publication dates and incidental greetings. Never introduce a holiday or celebration. Link one concrete detail from the last answer to the main thought, then advance one step. If off topic, gently reconnect. For Bible readings keep the spiritual purpose, in language this learner can use.',
 
     plan.statement ? 'This turn must contain only statements. No questions, quizzes or requests for a response.'
