@@ -1,6 +1,6 @@
 import { bilingualHelp } from '@/lib/bilingual';
 import { converse } from '@/lib/dialogue';
-import { difficulty } from '@/lib/practice';
+import { lessonLevel, readingBody } from '@/lib/lesson';
 import { NextRequest, NextResponse } from 'next/server';
 import { getCascadeProvider } from '@/lib/providers';
 import { verifySessionToken } from '@/lib/session-token';
@@ -64,24 +64,21 @@ export async function POST(req: NextRequest) {
       if (!Array.isArray(messages) || !messages.length || messages.some(m => !['assistant','user'].includes(m?.role) || typeof m.content !== 'string')) {
         return NextResponse.json({ error: 'invalid_messages' }, { status: 400 });
       }
-      const level = difficulty(body.level);
+      const selected = lessonLevel(body.level, messages);
+      const level = selected.instruction;
       if (step === 'hint') {
         if (messages.at(-1)?.role !== 'assistant') {
           return NextResponse.json({ error: 'missing_question' }, { status: 400 });
         }
         const question = messages.at(-1)!.content.slice(0, 2400);
         const context = messages.slice(-3, -1).filter(m => m.role === 'user')
-          .map(m => m.content.slice(0, 1800)).join('\n');
-        const replyLevel = body.retry === true
-          ? 'Write a new example. replyEnglish must start with I and be entirely in English. replySpanish must be its Spanish translation. Exactly one sentence each.'
-          : body.level === 'Auto'
-          ? 'Match the level of the coach. Give one natural sentence.'
-          : level;
+          .map(m => readingBody(m.content).slice(0, 1800)).join('\n');
+        const replyLevel = level + (body.retry ? ' Give a different concrete reply.' : '');
         return NextResponse.json(await bilingualHelp(provider, question, body.suggest !== false, replyLevel, context, body.retry === true));
       }
       const text = await converse(provider, messages, level);
       if (!text) return NextResponse.json({ error: 'empty_response' }, { status: 502 });
-      return NextResponse.json({ text });
+      return NextResponse.json({ text, effectiveLevel: selected.level });
     }
 
     if (step === 'speak') {

@@ -1,3 +1,4 @@
+import { detect } from 'tinyld';
 import { spokenTurns } from './review-turns';
 import { config, SESSION_REVIEW_PROMPT } from '@/lib/config';
 import type { ChatMessage } from '@/lib/providers/types';
@@ -77,6 +78,7 @@ function parseReview(raw: unknown, turns: ReturnType<typeof spokenTurns>): Langu
     const source = turns.find(t => t.turn === Number(turn));
     if (!source || used.has(source.turn) || typeof improved !== 'string' || !improved.trim()
       || improved.trim() === source.original || typeof note !== 'string' || !note.trim()) continue;
+    if (detect(improved, { only: ['en','es'] }) === 'es' || /[¿¡]|\b(?:porque|quiero|estoy|pienso|creo que|debemos|puedo)\b/i.test(improved)) continue;
     used.add(source.turn);
     improvements.push({ question: source.question, original: source.original,
       improved: improved.trim(), note: note.trim() });

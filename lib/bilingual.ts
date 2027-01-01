@@ -1,3 +1,4 @@
+import { profile, words, onTopic } from './lesson';
 import { detect } from 'tinyld';
 import { cleanText, parseHint, tutor, translator } from './practice';
 import type { CascadeProvider } from './providers/types';
@@ -45,6 +46,12 @@ export async function bilingualHelp(provider: CascadeProvider, question: string,
   let translations: string[] = [];
   let answers: Pair[] | undefined;
 
+  function validateSample(en: string, es: string) {
+    if (words(en) > profile(level).limit || !onTopic(en, context + ' ' + question) ||
+      /^(?:i agree|i think so|that sounds (?:nice|good)|yes|great idea|i understand|i like it|that's interesting)[.!]?$/i.test(en.trim())) throw Error('Unhelpful reply');
+    return replyPairs(en, es);
+  }
+
   if (suggest) {
     try {
       const prompt = tutor(spanish) + alignment + ' ' + level +
@@ -55,16 +62,16 @@ export async function bilingualHelp(provider: CascadeProvider, question: string,
       const sample = spanish ? hint.answerEs : hint.answer;
       const last = context.split('\n').at(-1) ?? '';
       if (last.trim().toLowerCase() === sample.trim().toLowerCase()) throw Error('Repeated suggestion');
-      answers = spanish ? replyPairs(hint.answerEs, hint.answer) : replyPairs(hint.answer, hint.answerEs);
+      answers = spanish ? validateSample(hint.answerEs, hint.answer) : validateSample(hint.answer, hint.answerEs);
     } catch {
       // La traducción y el ejemplo se pueden recuperar por separado.
     }
     if (!answers && retry) {
       try {
         const raw = cleanText(await provider.respond(withContext,
-          'Return ONLY JSON. Respond to the coach turn as the learner. React to comments and use newly taught vocabulary. Background is quoted context only. Respect the Bible principle when present. Give one short first-person statement, no questions. {"en":"I ...","es":"..."}'));
+          'Return ONLY JSON. Respond to the coach turn as the learner. React to comments and use newly taught vocabulary. Background is quoted context only. Respect the Bible principle when present. Give one short first-person statement, no questions. {"en":"I ...","es":"..."} ' + level));
         const pair = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1));
-        answers = replyPairs(pair.en, pair.es);
+        answers = validateSample(pair.en, pair.es);
       } catch {
         // El cliente aún puede mostrar un inicio de frase.
       }

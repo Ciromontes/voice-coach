@@ -33,3 +33,11 @@ Respaldo de producción en backup/antes-dialogo-f76cf2f. La rama feat/dialogo-na
 Al grabar con sugerencias activas, la app usa el nivel de audio en el navegador para mostrar una pista visual tras 5,5 segundos de silencio. La pista se oculta al volver la señal. No transcribe en vivo ni activa el envío automático. El resumen debe conservar el significado de las palabras del alumno.
 
 Compilación, 19 pruebas y comprobaciones de JSON y token correctas. Chromium con audio y proveedores simulados verificó la pista, el modo sin sugerencias, el envío, el guardado y el repaso. Falta observar en uso real la calidad del modelo y la sensibilidad a ruido de fondo.
+
+## 1 de enero de 2027 · Práctica por nivel y cierre del último turno
+
+Respaldo en backup/antes-niveles-1bb7a3c. La rama feat/practica-por-nivel limita cada intervención a 12, 20, 30, 36 o 42 palabras según el nivel A1, A2, B1, B2 o C1. Auto parte de A1 y estima la progresión por longitud de los turnos independientes. El modelo recibe la lectura más reciente sin el encabezado de fecha y las intervenciones posteriores. Las ayudas usan el nivel efectivo. La nueva revisión solicita la frase mejorada en inglés y la explicación en español.
+
+En el editor, elegir Lectura o Mi respuesta determina si el texto es material de referencia o una intervención evaluable. La copia conserva la lectura original. El cierre automático espera al borrador, la grabación, el procesamiento y el audio en curso. Una entrega tardía se autentica de nuevo sin abrir otro turno en pantalla. Terminar sigue siendo un cierre manual inmediato. Ante un fallo de síntesis se puede cambiar de voz y reintentar el mismo turno. No se cambiaron claves, servicios, modelos de voz ni esquema de IndexedDB.
+
+Verificación local con 25 pruebas, compilación y Chromium con reloj, audio y proveedores simulados. Se probaron tres cierres, historial y recuperación de voz. Pendiente evaluar conversaciones reales con la misma lectura en los tres niveles y confirmar disponibilidad por proveedor.

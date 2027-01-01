@@ -37,6 +37,10 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
   const [recordingState, setRecordingState] = useState<RecordingState | 'opening'>('idle');
   const [subtitles, setSubtitles] = useState<SubtitleEntry[]>([]);
   const [pastedText, setPastedText] = useState('');
+  const [asReading, setAsReading] = useState(true);
+  const [expired, setExpired] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const [voiceRetry, setVoiceRetry] = useState<{id: string; text: string}>();
   const [editorOpen, setEditorOpen] = useState(false);
   const firstTurn = subtitles.length === 0;
   const showEditor = recordingState === 'idle' && (firstTurn || editorOpen);
@@ -45,7 +49,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
   const [ttsProvider, setTtsProvider] = useState<TTSEngineId>('cascade');
   const voiceName = ttsProvider === 'cascade' ? 'ElevenLabs'
     : TTS_ENGINE_OPTIONS.find(option => option.id === ttsProvider)?.label;
-  const voiceLabel = <small className="voice-label">Voz · {voiceName}</small>;
+  const voiceLabel = <small className="voice-label">Voz · {voiceName} · {level === 'Auto' ? subtitles.findLast(e => e.level)?.level ?? 'A1' : level}</small>;
   const [feedbackStatus, setFeedbackStatus] = useState<FeedbackStatus>('idle');
   const [feedback, setFeedback] = useState<LanguageReview | null>(null);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
@@ -98,53 +102,52 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
     }
 
     const engine = ttsProviderRef.current;
-    if (engine === 'gemini') {
-      throw new Error('Gemini TTS no está implementado todavía');
-    }
-
-    if (engine === 'cascade') {
-      const speakRes = await fetch('/api/cascade', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          sessionToken: token,
-          step: 'speak',
-          text,
-          ttsProvider: 'elevenlabs',
-        }),
-      });
-      if (!speakRes.ok) {
-        throw new Error(`TTS falló (${speakRes.status})`);
-      }
-      return speakRes.blob();
-    }
-
-    const speakRes = await fetch('/api/tts-benchmark', {
-      method: 'POST',
+    const cascade = engine === 'cascade';
+    const response = await fetch(cascade ? '/api/cascade' : '/api/tts-benchmark', {
+      method: 'POST', signal: AbortSignal.timeout(20000),
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        sessionToken: token,
-        engine,
-        text,
-      }),
+      body: JSON.stringify({ sessionToken: token, text,
+        ...(cascade ? { step: 'speak', ttsProvider: 'elevenlabs' } : { engine }) }),
     });
-    if (!speakRes.ok) {
-      const errorText = await speakRes.text();
-      throw new Error(`TTS (${engine}) falló (${speakRes.status}): ${errorText}`);
-    }
-    return speakRes.blob();
+    if (!response.ok) throw Error('Voz no disponible (' + response.status + ')');
+    const audio = await response.blob();
+    if (!audio.size || /json|text\//i.test(audio.type)) throw Error('El proveedor no devolvió audio.');
+    return audio;
   }, []);
 
-  const playCoachAudio = useCallback(async (audioBlob: Blob) => {
-    const audioUrl = URL.createObjectURL(audioBlob);
-    if (!audioElementRef.current) {
-      audioElementRef.current = new Audio();
+  const speakTurn = useCallback(async (id: string, text: string) => {
+    const token = sessionTokenRef.current;
+    setVoiceRetry(undefined);
+    setError(null);
+    try {
+      const audio = await synthesizeCoachAudio(text);
+      if (token !== sessionTokenRef.current) return;
+      const previous = audioElementRef.current;
+      if (previous) {
+        previous.pause();
+        URL.revokeObjectURL(previous.src);
+      }
+      const player = new Audio(URL.createObjectURL(audio));
+      audioElementRef.current = player;
+      const current = () => token === sessionTokenRef.current && player === audioElementRef.current;
+      player.onended = player.onpause = () => { if (current()) setPlaying(false); };
+      player.onerror = () => {
+        if (!current()) return;
+        setPlaying(false);
+        setVoiceRetry({ id, text });
+        setError('Este audio no se pudo reproducir.');
+      };
+      setPlaying(true);
+      await player.play();
+      if (current()) setSubtitles(prev => prev.map(e => e.id === id ? { ...e, audio } : e));
+    } catch (err) {
+      if (token !== sessionTokenRef.current) return;
+      setPlaying(false);
+      setVoiceRetry({ id, text });
+      setError(err instanceof Error && err.message.startsWith('Voz') ? err.message :
+        'No se pudo reproducir la voz. Tu conversación sigue disponible.');
     }
-    if (audioElementRef.current.src) URL.revokeObjectURL(audioElementRef.current.src);
-    audioElementRef.current.src = audioUrl;
-    await audioElementRef.current.play();
-
-  }, []);
+  }, [synthesizeCoachAudio]);
 
   const requestHelp = useCallback(async (entry: SubtitleEntry) => {
     const sessionToken = sessionTokenRef.current;
@@ -167,7 +170,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
           headers: { 'Content-Type': 'application/json' },
           signal: AbortSignal.timeout(45000),
           body: JSON.stringify({
-            step: 'hint', sessionToken, level: levelRef.current, suggest, retry: attempt > 0,
+            step: 'hint', sessionToken, level: entry.level ?? levelRef.current, suggest, retry: attempt > 0,
             messages: [...context, { role: 'assistant', content: entry.text }],
           }),
         });
@@ -190,122 +193,71 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       starter: suggest ? sentenceStarter(entry.text, context.map(m => m.content).join(' ')) : undefined });
   }, [suggest]);
 
-  const showCoach = useCallback((text: string) => {
+  const showCoach = useCallback((text: string, effectiveLevel?: string) => {
     const entry: SubtitleEntry = {
-      id: 'coach-' + Date.now(), speaker: 'coach', text, isFinal: true, timestamp: elapsedMs(),
+      id: 'coach-' + Date.now(), speaker: 'coach', text, level: effectiveLevel, isFinal: true, timestamp: elapsedMs(),
     };
     setSubtitles(previous => [...previous, entry]);
     void requestHelp(entry);
     return entry.id;
   }, [requestHelp]);
 
-  const handleAudioBlob = useCallback(async (blob: Blob, mimeType: string) => {
-    if (!sessionTokenRef.current) return;
-
+  // A late final recording can outlast the original token. Authenticate only
+  // its delivery, without restarting the visible session or opening a new turn.
+  const finalToken = useCallback(async () => {
     const token = sessionTokenRef.current;
-    const t0 = performance.now();
-    console.log(`⏱️ [${new Date().toISOString()}] Inicio procesamiento de audio`);
+    if (!token || elapsedMs() < 5 * 60_000) return token;
+    const res = await fetch('/api/session', {
+      method: 'POST', signal: AbortSignal.timeout(15000), headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: passwordRef.current, provider }),
+    });
+    if (!res.ok) throw Error('No se pudo validar el último turno.');
+    const session = await res.json();
+    if (token !== sessionTokenRef.current) return null;
+    if (!session.sessionToken) throw Error('Sesión no disponible.');
+    sessionTokenRef.current = session.sessionToken;
+    return session.sessionToken as string;
+  }, [provider]);
 
+  const respond = useCallback(async (token: string) => {
+    const res = await fetch('/api/cascade', {
+      method: 'POST', signal: AbortSignal.timeout(40000),
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionToken: token, step: 'respond',
+        level: levelRef.current, messages: messagesRef.current }),
+    });
+    if (!res.ok) throw Error('El coach no pudo responder. Tu intervención quedó en la conversación.');
+    const { text, effectiveLevel } = await res.json();
+    if (token !== sessionTokenRef.current) return;
+    messagesRef.current.push({ role: 'assistant', content: text });
+    const id = showCoach(text, effectiveLevel);
+    await speakTurn(id, text);
+  }, [showCoach, speakTurn]);
+
+  const handleAudioBlob = useCallback(async (blob: Blob, mimeType: string) => {
+    const start = startedAtRef.current;
     try {
-      setRecordingState('processing');
-
-      console.log('[VoiceSession] Enviando audio al backend:', {
-        blobSize: blob.size,
-        mimeType,
-        sessionToken: sessionTokenRef.current.substring(0, 20) + '...',
-      });
-
-      const t1 = performance.now();
+      const token = await finalToken();
+      if (!token) return;
       const form = new FormData();
-      form.append('sessionToken', sessionTokenRef.current);
+      form.append('sessionToken', token);
       form.append('step', 'transcribe');
-      form.append('file', blob, 'audio.webm');
-
-      const transcribeRes = await fetch('/api/cascade', {
-        method: 'POST',
-        body: form,
-      });
-
-      console.log('[VoiceSession] Respuesta de transcripción:', {
-        ok: transcribeRes.ok,
-        status: transcribeRes.status,
-      });
-
-      if (!transcribeRes.ok) {
-        const errorText = await transcribeRes.text();
-        console.error('[VoiceSession] Error del servidor:', errorText);
-        throw new Error(`Transcripción falló (${transcribeRes.status}): ${errorText}`);
-      }
-
-      const { text: userText } = await transcribeRes.json();
+      const ext = mimeType.includes('mp4') ? 'mp4' : mimeType.includes('ogg') ? 'ogg' : 'webm';
+      form.append('file', blob, 'audio.' + ext);
+      const res = await fetch('/api/cascade', { method: 'POST', body: form, signal: AbortSignal.timeout(40000) });
+      if (!res.ok) throw Error('No se pudo transcribir el audio (' + res.status + ').');
+      const { text } = await res.json();
       if (token !== sessionTokenRef.current) return;
-      if (!userText?.trim()) throw Error("No se detectó voz. Inténtalo de nuevo.");
-      const t2 = performance.now();
-      console.log(`⏱️ Transcripción: ${((t2 - t1) / 1000).toFixed(2)}s`);
-      console.log('[VoiceSession] Texto transcrito:', userText);
-
-      setSubtitles((prev) => [
-        ...prev,
-        {
-          id: `user-${Date.now()}`,
-          speaker: 'user',
-          text: userText,
-          audio: remember && recordMe ? blob : undefined,
-          isFinal: true,
-          timestamp: elapsedMs(),
-        },
-      ]);
-
-      messagesRef.current.push({ role: 'user', content: userText });
-
-      const t3 = performance.now();
-      console.log('[VoiceSession] Solicitando respuesta del coach...');
-      const respondRes = await fetch('/api/cascade', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          sessionToken: sessionTokenRef.current,
-          step: 'respond',
-          level: levelRef.current,
-          messages: messagesRef.current,
-        }),
-      });
-
-      if (!respondRes.ok) {
-        throw new Error(`Respuesta del coach falló (${respondRes.status})`);
-      }
-
-      const { text: coachText } = await respondRes.json();
-      if (token !== sessionTokenRef.current) return;
-      const t4 = performance.now();
-      console.log(`⏱️ Generación respuesta (NVIDIA): ${((t4 - t3) / 1000).toFixed(2)}s`);
-      console.log('[VoiceSession] Respuesta del coach:', coachText);
-
-      messagesRef.current.push({ role: 'assistant', content: coachText });
-
-      const id = showCoach(coachText);
-      const t5 = performance.now();
-      const engine = ttsProviderRef.current;
-      console.log('[VoiceSession] Generando audio del coach...', { ttsProvider: engine });
-      const audioBlob = await synthesizeCoachAudio(coachText);
-      if (token !== sessionTokenRef.current) return;
-      const t6 = performance.now();
-      console.log(`⏱️ Generación TTS (${engine}): ${((t6 - t5) / 1000).toFixed(2)}s`);
-      console.log('[VoiceSession] Audio recibido:', audioBlob.size, 'bytes');
-
-      setSubtitles(prev => prev.map(entry => entry.id === id ? { ...entry, audio: audioBlob } : entry));
-      await playCoachAudio(audioBlob);
-
-      const t7 = performance.now();
-      console.log(`⏱️ TOTAL hasta inicio reproducción: ${((t7 - t1) / 1000).toFixed(2)}s`);
-      console.log(`⏱️ Latencia percibida por usuario: ${((t7 - t0) / 1000).toFixed(2)}s`);
+      if (!text?.trim()) throw Error('No se detectó voz. Inténtalo de nuevo.');
+      const entry: SubtitleEntry = { id: 'user-' + Date.now(), speaker: 'user', text,
+        audio: remember && recordMe ? blob : undefined, isFinal: true, timestamp: elapsedMs() };
+      setSubtitles(prev => [...prev, entry]);
+      messagesRef.current.push({ role: 'user', content: text });
+      await respond(token);
     } catch (err) {
-      if (token !== sessionTokenRef.current) return;
-      console.error('[VoiceSession] Error procesando audio:', err);
-      setError(err instanceof Error ? err.message : 'error_procesando_audio');
-      setRecordingState('idle');
+      if (start === startedAtRef.current) setError(err instanceof Error ? err.message : 'Error al procesar el audio.');
     }
-  }, [playCoachAudio, synthesizeCoachAudio, showCoach, remember, recordMe]);
+  }, [respond, finalToken, remember, recordMe]);
 
   const releaseMic = useCallback(() => {
     const capture = audioCaptureRef.current;
@@ -321,7 +273,9 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
   const beginRecording = async () => {
     if (recordingState !== 'idle' || !sessionTokenRef.current) return;
     releaseMic();
+    setVoiceRetry(undefined);
     setError(null);
+    if (!pastedText.trim()) setAsReading(false);
     setRecordingState('opening');
     audioElementRef.current?.pause();
     const capture = new AudioCapture({ autoDetectSilence: false });
@@ -373,6 +327,10 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
 
       const now = Date.now();
       setSaveStatus('');
+      setExpired(false);
+      setPlaying(false);
+      setAsReading(true);
+      setVoiceRetry(undefined);
       setSavedSession(remember ? { id: crypto.randomUUID(), started: now } : undefined);
       startedAtRef.current = now;
       setStartedAt(now);
@@ -421,79 +379,55 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
     requestFeedback(transcript);
   }, [requestFeedback, releaseMic]);
 
+  const expire = useCallback(() => setExpired(true), []);
+  useEffect(() => {
+    if (expired && state === 'active' && recordingState === 'idle' && !playing && !pastedText.trim()) {
+      endSession();
+    }
+  }, [expired, state, recordingState, playing, pastedText, endSession]);
+
   const copyConversation = useCallback(() => {
     const text = subtitles
       .map((s) => s.help?.coach?.length
           ? 'Coach: ' + s.help.coach.map(pair => pair.en + '\n' + pair.es).join('\n\n')
-          : `${s.speaker === 'user' ? 'Tú' : 'Coach'}: ${s.text}`)
+          : s.sourceText ? 'Lectura: ' + s.sourceText : `${s.speaker === 'user' ? 'Tú' : 'Coach'}: ${s.text}`)
       .join('\n\n');
     navigator.clipboard.writeText(text);
     alert('Conversación copiada al portapapeles');
   }, [subtitles]);
 
-  const sendPastedText = useCallback(async () => {
-    if (pastedText.trim().length === 0 || !sessionTokenRef.current) return;
-
-    const token = sessionTokenRef.current;
+  const sendPastedText = async () => {
+    const text = pastedText.trim();
+    if (!text || recordingState !== 'idle' || !sessionTokenRef.current) return;
+    const start = startedAtRef.current;
+    setRecordingState('processing');
+    setVoiceRetry(undefined);
+    setError(null);
     try {
-      setRecordingState('processing');
-
-      const userMessage = `[Texto para analizar]: ${pastedText}`;
-      messagesRef.current.push({ role: 'user', content: userMessage });
-
-      setSubtitles((prev) => [
-        ...prev,
-        {
-          id: `user-text-${Date.now()}`,
-          sourceText: pastedText,
-          speaker: 'user',
-          text: `[Envié texto para analizar]`,
-          isFinal: true,
-          timestamp: elapsedMs(),
-        },
-      ]);
-
-      const respondRes = await fetch('/api/cascade', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          sessionToken: sessionTokenRef.current,
-          step: 'respond',
-          level: levelRef.current,
-          messages: messagesRef.current,
-        }),
-      });
-
-      if (!respondRes.ok) {
-        throw new Error(`Respuesta del coach falló (${respondRes.status})`);
-      }
-
-      const { text: coachText } = await respondRes.json();
-      if (token !== sessionTokenRef.current) return;
-      messagesRef.current.push({ role: 'assistant', content: coachText });
-
-      const id = showCoach(coachText);
-      try {
-        const audioBlob = await synthesizeCoachAudio(coachText);
-        if (token !== sessionTokenRef.current) return;
-        setSubtitles(prev => prev.map(entry => entry.id === id ? { ...entry, audio: audioBlob } : entry));
-        await playCoachAudio(audioBlob);
-      } catch {
-        if (token !== sessionTokenRef.current) return;
-        setError('No se pudo reproducir la voz. Puedes seguir con el texto.');
-      }
-
+      const token = await finalToken();
+      if (!token) return;
+      messagesRef.current.push({ role: 'user', content: asReading ? '[Texto para analizar]: ' + text : text });
+      const entry: SubtitleEntry = { id: 'user-text-' + Date.now(), speaker: 'user',
+        sourceText: asReading ? text : undefined, text, isFinal: true, timestamp: elapsedMs() };
+      setSubtitles(prev => [...prev, entry]);
       setPastedText('');
+      setAsReading(false);
       setEditorOpen(false);
-      setRecordingState('idle');
+      await respond(token);
     } catch (err) {
-      if (token !== sessionTokenRef.current) return;
-      setEditorOpen(true);
-      console.error('[VoiceSession] Error enviando texto:', err);
-      setError(err instanceof Error ? err.message : 'error_enviando_texto');
-      setRecordingState('idle');
+      if (start === startedAtRef.current) setError(err instanceof Error ? err.message : 'Error al enviar el texto.');
+    } finally {
+      if (start === startedAtRef.current) setRecordingState('idle');
     }
-  }, [pastedText, playCoachAudio, synthesizeCoachAudio, showCoach]);
+  };
+
+  const retryVoice = async () => {
+    if (!voiceRetry) return;
+    setRecordingState('processing');
+    const token = sessionTokenRef.current;
+    await speakTurn(voiceRetry.id, voiceRetry.text);
+    if (token === sessionTokenRef.current) setRecordingState('idle');
+  };
 
   useEffect(() => releaseMic, [releaseMic]);
 
@@ -560,19 +494,24 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       {state === 'active' && startedAt !== null && (
         <section className="live-session" aria-label="Práctica de conversación">
           <header className="session-bar">
-            <SessionTimer maxMinutes={5} startedAt={startedAt} onExpire={endSession} />
+            <SessionTimer maxMinutes={5} startedAt={startedAt} onExpire={expire} />
             {voiceLabel}
             <button onClick={endSession}>Terminar</button>
           </header>
 
+          {expired && <small role="status">Tiempo cumplido. Puedes terminar tu intervención antes del resumen.</small>}
           {!firstTurn && <Subtitles entries={subtitles} suggest={suggest} retry={requestHelp} />}
 
           {showEditor && (
             <div className={firstTurn ? 'text-editor intro' : 'text-editor'}>
-              <label htmlFor="daily-text">{firstTurn ? '¿Sobre qué quieres hablar?' : 'Nuevo texto'}</label>
+              <select aria-label="Uso del texto" value={asReading ? 'source' : 'answer'}
+                onChange={e => setAsReading(e.target.value === 'source')}>
+                <option value="source">Lectura o tema para conversar</option>
+                <option value="answer">Mi respuesta en inglés</option>
+              </select>
               <textarea
                 id="daily-text"
-                placeholder="Pega aquí el texto del día, un artículo o un tema en inglés…"
+                aria-label="Texto de la práctica" placeholder={asReading ? "Pega la lectura o el tema…" : "Escribe tu respuesta en inglés…"}
                 value={pastedText}
                 onChange={e => setPastedText(e.target.value)}
                 rows={firstTurn ? 5 : 2}
@@ -588,6 +527,12 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
           )}
 
           {error && <div role="alert">{error}</div>}
+          {voiceRetry && recordingState === 'idle' && <div className="editor-actions">
+            <select aria-label="Cambiar voz" value={ttsProvider} onChange={e => setTtsProvider(e.target.value as TTSEngineId)}>
+              {TTS_ENGINE_OPTIONS.filter(o => o.available).map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
+            </select>
+            <button onClick={retryVoice}>Reintentar voz</button>
+          </div>}
           {hint && <aside className="pause-hint">
             <small>Si necesitas una pista</small>
             <div lang="en">{opening && opening.length > 5 ? opening.slice(0, 4).join(' ') + '…' : hint.en}</div>
@@ -597,7 +542,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
               {!showEditor && (
                 <button onClick={() => setEditorOpen(true)}>{pastedText ? 'Ver borrador' : '+ Texto'}</button>
               )}
-              <button className="primary-action" onClick={beginRecording}>
+              <button disabled={expired} className="primary-action" onClick={beginRecording}>
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
                   <rect x="9" y="2" width="6" height="13" rx="3" />
                   <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8" />
