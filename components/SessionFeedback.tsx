@@ -56,6 +56,7 @@ export default function SessionFeedback({ status, review, error }: Props) {
             </div>
           )}
 
+          {!review.partial && !review.improvements.length && <p>No se identificaron errores claros que corregir.</p>}
           {review.improvements.length > 0 && (
             <div style={{ marginBottom: '1rem' }}>
               <h4 style={{ margin: '0 0 0.4rem' }}>Qué podrías mejorar</h4>
@@ -70,10 +71,10 @@ export default function SessionFeedback({ status, review, error }: Props) {
                     )}
                     {item.improved && (
                       <div style={{ color: '#c9f', fontSize: '0.9rem' }}>
-                        Una forma más natural sería <em>{item.improved}</em>
+                        Mejor <em>{item.improved}</em>
                       </div>
                     )}
-                    {item.note && <div>{item.note}</div>}
+                    {item.note && <div>Por qué — {item.note}</div>}
                   </li>
                 ))}
               </ul>

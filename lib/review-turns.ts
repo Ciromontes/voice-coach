@@ -1,3 +1,4 @@
+import { normalized, unclear } from './utterance';
 import type { ChatMessage } from './providers/types';
 import type { LanguageReview, SubtitleEntry } from '@/types/session';
 
@@ -8,6 +9,7 @@ export function spokenTurns(messages: ChatMessage[]) {
     if (m.role === 'assistant') { question = text; return []; }
     if (m.role !== 'user' || !text) return [];
     if (text.startsWith('[Texto para analizar]:')) { question = ''; return []; }
+    if (unclear(text)) { question = ''; return []; }
     const answer = { question, original: text };
     question = '';
     return [answer];
@@ -40,12 +42,8 @@ export function localReview(messages: ChatMessage[]): LanguageReview {
       improved = improved.replace(/\bthe (Jehovah['’]s)\b/gi, '$1');
       notes.push('El posesivo “Jehovah’s” ya determina el sustantivo. Omite “the”.');
     }
-    if (/\b(the|my|a|to|in|I),?\s+\1\b/i.test(improved)) {
-      improved = improved.replace(/\b(the|my|a|to|in|I),?\s+\1\b/gi, '$1');
-      notes.push('La transcripción muestra una repetición. Practica la frase sin ella.');
-    }
-    if (notes.length) improvements.push({ question, original, improved, note: notes.join(' ') });
-    if (improvements.length === 3) break;
+    if (notes.length && normalized(original) !== normalized(improved)) improvements.push({ question, original, improved, note: notes.join(' ') });
+    if (improvements.length === 2) break;
   }
   return { partial: true, strengths: [], improvements,
     closing: improvements.length ? 'Practica los cambios señalados. Esta revisión local es parcial.'
@@ -60,7 +58,7 @@ export async function getFeedback(password: string, messages: ChatMessage[]): Pr
     });
     if (res.ok) {
       const { review } = await res.json();
-      if (review?.improvements?.length) return review;
+      if (Array.isArray(review?.improvements)) return review;
     }
   } catch { /* La revisión local también funciona sin red. */ }
   return localReview(messages);

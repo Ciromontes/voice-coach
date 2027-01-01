@@ -1,3 +1,4 @@
+import { mentor } from '@/lib/mentor';
 import { bilingualHelp } from '@/lib/bilingual';
 import { converse } from '@/lib/dialogue';
 import { lessonLevel, readingBody } from '@/lib/lesson';
@@ -65,6 +66,16 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'invalid_messages' }, { status: 400 });
       }
       const selected = lessonLevel(body.level, messages);
+      if (body.paired) {
+        const seconds = Math.max(0, Math.min(300, Number(body.seconds) || 0));
+        const hint = step === 'hint';
+        if (hint && (seconds <= 30 || messages.at(-1)?.role !== 'assistant')) return NextResponse.json({ answers: [] });
+        const pairs = await mentor(provider, messages, selected.level, body.examples, seconds,
+          hint ? 'answers' : seconds <= 30 ? 'close' : 'coach');
+        return NextResponse.json(hint ? { answers: pairs } : {
+          coach: pairs, text: pairs.map(p=>p.en).join(' '), effectiveLevel: selected.level,
+        });
+      }
       const level = selected.instruction;
       if (step === 'hint') {
         if (messages.at(-1)?.role !== 'assistant') {

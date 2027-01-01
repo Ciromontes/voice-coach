@@ -49,3 +49,13 @@ Rama feat/lectura-diaria-2027, respaldo backup/antes-calendario-a5adcf0. La pant
 Se puede practicar la misma fecha con objetivos distintos (reflexionar, aplicar, explicar) y niveles diferentes. La lectura en español se utiliza como material de estudio para hablar en inglés. El historial conserva el objetivo y la fecha de lectura. Para otras ediciones, comprobar estructura, tipografía y calendario antes de habilitarlas.
 
 Se verificó el PDF de 130 páginas con Chromium, la persistencia, la selección de fecha y el repaso. Se comprobaron 1.095 combinaciones de día y nivel con proveedor simulado, además de la batería de 28 pruebas. Esto valida la entrada al modelo. La calidad de las respuestas requiere prácticas reales.
+
+## 1 de enero de 2027 · Fase 1
+
+El respaldo previo es el commit f00cdb45ce9a900176690a597d06b626f08387c0 en backup/pre-fase1-f00cdb4. El tag pre-fase1-f00cdb4 se conserva en el paquete Git entregado a Ciro.
+
+La lectura se pega en inglés. DailyPractice y el importador siguen en el repositorio, sin acceso desde la pantalla de práctica. No se incluyó una publicación nueva. El seguimiento entre sesiones y los estudios con PDF quedan pendientes.
+
+VoiceSession usa el protocolo paired de cascade. El módulo mentor recibe la lectura, el nivel, el tiempo y el contexto de esta sesión. El turno y su traducción llegan juntos. Se inicia la síntesis antes de pedir el ejemplo opcional, que puede regenerarse una vez. B1 admite 25 a 40 palabras y B2 de 40 a 70. El revisor acepta de cero a dos correcciones.
+
+A los 270 segundos solo se permite la despedida. A los 300 se cierra salvo voz activa. A los 330 se detiene MediaRecorder y se procesa el último audio antes del resumen. Se respeta la preferencia de guardar la voz. Comprobar con node --import tsx --test scripts/*.test.ts, pnpm typecheck y pnpm build. Probar en dispositivo real la sensibilidad al ruido, la latencia y la pertinencia de las respuestas.
