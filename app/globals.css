@@ -224,3 +224,21 @@ main:has(.live-session) h1 {
   overflow-wrap: anywhere;
 }
 .pause-hint small { color: #acebdf; }
+
+.daily { background: #11232a; border: 1px solid #36605e; border-radius: 16px; padding: 1rem; margin: 1rem 0; }
+.daily-top, .daily-nav { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; margin-bottom: .85rem; }
+.daily-top { justify-content: space-between; }
+.daily h2 { font-size: 1.18rem; margin: 0; }
+.daily small { display: block; color: #b6ccc9; line-height: 1.5; }
+.daily p { line-height: 1.55; }
+.daily .daily-verse { font-family: Georgia, serif; font-size: 1.18rem; margin: .5rem 0; }
+.daily details { padding-bottom: 1rem; }
+.daily summary { color: #9ee5da; cursor: pointer; }
+.daily button,.daily select,.daily input,.daily-file { font: inherit; background: #1b3541; border: 1px solid #477080; border-radius: 8px; color: inherit; padding: .55rem .75rem; max-width: 100%; color-scheme: dark; cursor: pointer; }
+.daily button:disabled { opacity: .4; }
+.daily select { display: block; width: 100%; margin-top: .4rem; }
+.daily .daily-start { width: 100%; margin: 1rem 0; background: #a3ebdc; color: #102637; font-weight: 650; }
+.daily-file { display: inline-block; position: relative; overflow: hidden; }
+.daily-file input { position: absolute; inset: 0; width: 100%; opacity: 0; }
+.daily-file:focus-within { outline: 2px solid white; }
+.daily .daily-remove { vertical-align: top; margin-left: .5rem; background: transparent; border-color: transparent; font-size: .9rem; }

@@ -76,7 +76,7 @@ export async function POST(req: NextRequest) {
         const replyLevel = level + (body.retry ? ' Give a different concrete reply.' : '');
         return NextResponse.json(await bilingualHelp(provider, question, body.suggest !== false, replyLevel, context, body.retry === true));
       }
-      const text = await converse(provider, messages, level);
+      const text = await converse(provider, messages, level, body.focus);
       if (!text) return NextResponse.json({ error: 'empty_response' }, { status: 502 });
       return NextResponse.json({ text, effectiveLevel: selected.level });
     }

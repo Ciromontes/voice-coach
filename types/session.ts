@@ -20,6 +20,7 @@ export interface SubtitleEntry {
   timestamp?: number; // Timestamp relativo al inicio de la sesión (en ms)
   audio?: Blob;
   sourceText?: string;
+  goal?: string;
 }
 
 export interface ProviderOption {

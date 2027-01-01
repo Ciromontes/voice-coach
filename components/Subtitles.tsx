@@ -105,7 +105,7 @@ export default function Subtitles({ entries, suggest, retry, review }: Props) {
             )}
           </div>
           {entry.sourceText ? (
-            <details className="source-text"><summary>Lectura</summary>{entry.sourceText}</details>
+            <details className="source-text"><summary>{entry.goal ? entry.sourceText.split('\n')[0] + ' · ' + entry.goal : 'Lectura'}</summary>{entry.sourceText}</details>
           ) : entry.help?.coach?.length ? <BilingualLines pairs={entry.help.coach} /> : entry.text}
           {entry.speaker === 'coach' && <PracticeHelp entry={entry} suggest={suggest} retry={retry} />}
         </div>
