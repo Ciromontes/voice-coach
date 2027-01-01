@@ -7,6 +7,7 @@ export interface SubtitleEntry {
   id: string;
   speaker: 'user' | 'coach';
   text: string;
+  level?: string;
   isFinal: boolean;
   help?: {
     questionEs?: string;

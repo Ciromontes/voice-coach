@@ -1,4 +1,5 @@
 import type { CascadeProvider, ChatMessage } from './providers/types';
+import { profile, words, onTopic, readingBody } from './lesson';
 import { COACH_SYSTEM_PROMPT } from './config';
 import { cleanText, guide } from './practice';
 
@@ -37,19 +38,27 @@ export function dialoguePlan(messages: ChatMessage[]) {
 }
 
 export async function converse(provider: CascadeProvider, messages: ChatMessage[], level: string) {
+  const start = messages.findLastIndex(m => m.role === 'user' && m.content.startsWith(reading));
+  if (start >= 0) messages = messages.slice(start).map((m, i) =>
+    i === 0 ? { ...m, content: reading + ' ' + readingBody(m.content) } : m);
   const plan = dialoguePlan(messages);
-  const instructions = [COACH_SYSTEM_PROMPT, guide, level, plan.move,
+  const { limit, instruction } = profile(level);
+  const context = messages.filter(m => m.role === 'user').map(m => m.content).join('\n');
+  const instructions = [COACH_SYSTEM_PROMPT, guide, instruction, plan.move,
+    'Keep the reading’s central thought throughout. Ignore calendar headings, publication dates and incidental greetings. Never introduce a holiday or celebration. Link one concrete detail from the last answer to the main thought, then advance one step. If off topic, gently reconnect. For Bible readings keep the spiritual purpose, in language this learner can use.',
+
     plan.statement ? 'This turn must contain only statements. No questions, quizzes or requests for a response.'
-      : 'A question is optional. Use at most one, after contributing something.'].join('\n');
+      : 'Use one short, specific question when useful. A direct opening question is enough.'].join('\n');
   const generate = async (prompt: string) => cleanText(await provider.respond(messages, prompt))
     .replace(/^["“]([\s\S]+)["”]$/, '$1').trim();
   const recent = plan.coach.slice(-5);
   function usable(text: string) {
+    if (words(text) > limit || !onTopic(text, context)) return false;
     if (!text || (plan.help && text.split(/\s+/).length < 4) || recent.some(turn => similar(turn, text))) return false;
     const questions = text.match(/[^.!?]*\?/g) ?? [];
     if (questions.length > 1 || (plan.statement && /[?¿]/.test(text))) return false;
     if (questions.some(q => recent.some(turn => turn.split(/[.!]/).some(line => similar(line, q))))) return false;
-    return !questions.length || /[.!]/.test(text.split('?')[0]!);
+    return true;
   }
   const first = await generate(instructions);
   if (usable(first)) return first;
@@ -57,11 +66,15 @@ export async function converse(provider: CascadeProvider, messages: ChatMessage[
   const beforeQuestion = (text: string) => text.replace(/[^.!?]*\?[\s\S]*$/, '').trim();
   const useful = (s: string) => s.length > 24 && usable(s);
   if (useful(beforeQuestion(first))) return beforeQuestion(first);
-  const revised = await generate(instructions + '\nRewrite as a new, concrete statement without any question. ' +
+  const revised = await generate(instructions + '\nUse fewer than ' + limit + ' words. Stay with the central idea. One new, concrete statement. ' +
     (plan.help ? 'Teach the meaning with an example.' : 'Add a detail or show a useful expression.')).catch(() => '');
+  if (usable(revised)) return revised;
   const detail = beforeQuestion(revised);
   if (usable(detail)) return detail;
-  // Never send a repeated question or a fragment to speech synthesis.
-  if (plan.help) return 'Let’s slow down. You can point to the exact word or phrase you want me to explain.';
-  return 'Take your time. You can build on that idea with “For example…” or “What I mean is…”';
+  for (const text of [revised, first]) {
+    const sentence = text.match(/^[^.!?]+[.!](?=\s|$)/)?.[0];
+    if (sentence && !/[?¿]/.test(text) && usable(sentence)) return sentence;
+  }
+  if (plan.help) return 'Let’s focus on the word you want to practice.';
+  return 'Try adding one detail with “For example…”';
 }

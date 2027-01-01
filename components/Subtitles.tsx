@@ -104,8 +104,8 @@ export default function Subtitles({ entries, suggest, retry, review }: Props) {
               </button>
             )}
           </div>
-          {review && entry.sourceText ? (
-            <details className="source-text"><summary>Texto del día</summary>{entry.sourceText}</details>
+          {entry.sourceText ? (
+            <details className="source-text"><summary>Lectura</summary>{entry.sourceText}</details>
           ) : entry.help?.coach?.length ? <BilingualLines pairs={entry.help.coach} /> : entry.text}
           {entry.speaker === 'coach' && <PracticeHelp entry={entry} suggest={suggest} retry={retry} />}
         </div>
