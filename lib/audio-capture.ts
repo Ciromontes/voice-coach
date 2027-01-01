@@ -141,7 +141,7 @@ export class AudioCapture {
       this.startVAD();
     }
 
-    if (!this.options.autoDetectSilence && this.onPause) this.watchPauses();
+    if (!this.options.autoDetectSilence) this.watchPauses();
     console.log('[AudioCapture] Grabación iniciada');
   }
 
@@ -188,6 +188,14 @@ export class AudioCapture {
 
   }
 
+  private lastSound?: number;
+
+  // Without a running analyser, preserve manual recordings until the hard limit.
+  get speaking() {
+    return this.lastSound === undefined || this.audioContext?.state !== 'running' ||
+      performance.now() - this.lastSound < 1400;
+  }
+
   private watchPauses() {
     if (!this.mediaStream || typeof AudioContext === 'undefined') return;
     try {
@@ -198,6 +206,7 @@ export class AudioCapture {
       void context.resume().catch(() => undefined);
       const samples = new Float32Array(analyser.fftSize);
       let quietSince = performance.now();
+      this.lastSound = -Infinity;
       let visible = false;
       this.vadCheckInterval = setInterval(() => {
         const now = performance.now();
@@ -208,7 +217,7 @@ export class AudioCapture {
         analyser.getFloatTimeDomainData(samples);
         let power = 0;
         for (const sample of samples) power += sample * sample;
-        if (Math.sqrt(power / samples.length) > 0.009) quietSince = now;
+        if (Math.sqrt(power / samples.length) > 0.009) this.lastSound = quietSince = now;
         const paused = now - quietSince >= 5500;
         if (visible !== paused) {
           visible = paused;

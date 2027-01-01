@@ -18,7 +18,7 @@ interface Props {
 
 export default function PracticeHelp({ entry, suggest, retry }: Props) {
   const help = entry.help;
-  if (!suggest && help?.coach && !help.loading && !help.failed) return null;
+  if (!help?.answers?.length && !help?.starter && help?.coach && !help.loading && !help.failed) return null;
   return (
     <section className="practice turn-help">
       {!help?.coach && help?.questionEs && <p>{help.questionEs}</p>}

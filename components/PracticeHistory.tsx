@@ -69,7 +69,7 @@ export default function PracticeHistory({ close, password }: { close: () => void
         <p className="voice-label">Voz · {record.voice} · {record.level}</p>
         <Subtitles entries={record.entries} suggest={record.suggest} review />
         {record.feedback && <SessionFeedback status="ready" review={record.feedback} error={null} />}
-        {(!record.feedback?.improvements.length || record.feedback.partial) &&
+        {(!record.feedback || record.feedback.partial) &&
           spokenTurns(reviewMessages(record.entries)).length > 0 && <div>
             <p>Para revisar tu inglés se enviarán las intervenciones del coach y tus respuestas transcritas al proveedor, sin audios ni texto del día.</p>
             <button disabled={busy} onClick={() => review(record)}>

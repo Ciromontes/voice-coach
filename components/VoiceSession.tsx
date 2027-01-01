@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { levels, sentenceStarter, type Level } from '@/lib/practice';
 import { AudioCapture, type RecordingState } from '@/lib/audio-capture';
-import DailyPractice from './DailyPractice';
+import { detectLanguage } from '@/lib/language-detector';
+import { similar } from '@/lib/utterance';
 import { focusOptions, type PracticeDay } from '@/lib/daily';
 import PracticeHistory from './PracticeHistory';
 import { getFeedback } from '@/lib/review-turns';
@@ -80,6 +81,11 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
     return () => { current = false; };
   }, [savedSession, subtitles, feedback, voiceName, level, suggest]);
 
+  const examples = useRef<string[]>([]);
+  const closed = useRef(false);
+  const transcribing = useRef(false);
+  const finishing = useRef(false);
+  const [closing, setClosing] = useState(false);
   const dailyRef = useRef<PracticeDay | null>(null);
   const sessionTokenRef = useRef<string | null>(null);
   const messagesRef = useRef<ChatMessage[]>([]);
@@ -125,6 +131,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
     try {
       const audio = await synthesizeCoachAudio(text);
       if (token !== sessionTokenRef.current) return;
+      if (elapsedMs() >= 300000 || (elapsedMs() >= 270000 && text.includes('?'))) return;
       const previous = audioElementRef.current;
       if (previous) {
         previous.pause();
@@ -154,93 +161,59 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
 
   const requestHelp = useCallback(async (entry: SubtitleEntry) => {
     const sessionToken = sessionTokenRef.current;
-    if (!sessionToken) return;
-    const update = (help: SubtitleEntry['help']) => setSubtitles(previous =>
-      previous.map(item => item.id === entry.id ? { ...item, help } : item));
-    update({ ...entry.help, loading: true, failed: false });
-    let translation = entry.help;
-    const history = messagesRef.current;
-    const index = history.findLastIndex(m => m.role === 'assistant' && m.content === entry.text);
-    const prior = history.slice(0, Math.max(0, index)).filter(m => m.role === 'user');
-    const source = prior.findLast(m => m.content.startsWith('[Texto para analizar]:'));
-    const last = prior.at(-1);
-    const context = [source, last !== source ? last : undefined].flatMap(m =>
-      m ? [{ role: m.role, content: m.content.slice(0, 1800) }] : []);
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        const response = await fetch('/api/cascade', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: AbortSignal.timeout(45000),
-          body: JSON.stringify({
-            step: 'hint', sessionToken, level: entry.level ?? levelRef.current, suggest, retry: attempt > 0,
-            messages: [...context, { role: 'assistant', content: entry.text }],
-          }),
-        });
-        if ([400, 401, 429].includes(response.status)) break;
-        if (!response.ok) throw Error();
-        const data = await response.json();
-        if (!data.questionEs) throw Error();
-        translation = data;
-        if (!suggest || data.answers?.length) {
-          update(data);
-          return;
-        }
-        update({ ...translation, loading: true });
-      } catch {
-        // Retry once without blocking the next spoken turn.
-      }
-      if (sessionTokenRef.current !== sessionToken) break;
-    }
-    update({ ...translation, loading: false, failed: true,
-      starter: suggest ? sentenceStarter(entry.text, context.map(m => m.content).join(' ')) : undefined });
+    if (!sessionToken || !suggest || elapsedMs() >= 270000) return;
+    let answers: NonNullable<SubtitleEntry['help']>['answers'];
+    try {
+      const response = await fetch('/api/cascade', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(30000),
+        body: JSON.stringify({ step: 'hint', paired: true, sessionToken, level: entry.level,
+          seconds: 300 - elapsedMs()/1000, examples: examples.current, messages: messagesRef.current }),
+      });
+      if (response.ok) answers = (await response.json()).answers;
+    } catch { /* Optional. The coach text and translation are already available. */ }
+    if (sessionTokenRef.current !== sessionToken) return;
+    const sample = answers?.map(p=>p.en).join(' ');
+    if (sample && !examples.current.some(t=>similar(t,sample)) &&
+        !messagesRef.current.some(m=>m.role==='user' && similar(m.content,sample))) examples.current.push(sample);
+    else answers = undefined;
+    setSubtitles(prev => prev.map(e => e.id === entry.id ?
+      { ...e, help: { ...e.help, loading: false, answers } } : e));
   }, [suggest]);
 
-  const showCoach = useCallback((text: string, effectiveLevel?: string) => {
-    const entry: SubtitleEntry = {
-      id: 'coach-' + Date.now(), speaker: 'coach', text, level: effectiveLevel, isFinal: true, timestamp: elapsedMs(),
-    };
-    setSubtitles(previous => [...previous, entry]);
-    void requestHelp(entry);
-    return entry.id;
-  }, [requestHelp]);
-
-  // A late final recording can outlast the original token. Authenticate only
-  // its delivery, without restarting the visible session or opening a new turn.
-  const finalToken = useCallback(async () => {
-    const token = sessionTokenRef.current;
-    if (!token || elapsedMs() < 5 * 60_000) return token;
-    const res = await fetch('/api/session', {
-      method: 'POST', signal: AbortSignal.timeout(15000), headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ password: passwordRef.current, provider }),
-    });
-    if (!res.ok) throw Error('No se pudo validar el último turno.');
-    const session = await res.json();
-    if (token !== sessionTokenRef.current) return null;
-    if (!session.sessionToken) throw Error('Sesión no disponible.');
-    sessionTokenRef.current = session.sessionToken;
-    return session.sessionToken as string;
-  }, [provider]);
-
   const respond = useCallback(async (token: string) => {
+    const seconds = 300 - elapsedMs()/1000;
+    if (seconds <= 0 || closed.current || finishing.current) return;
+    const closingTurn = seconds <= 30;
+    if (closingTurn) closed.current = true;
     const res = await fetch('/api/cascade', {
       method: 'POST', signal: AbortSignal.timeout(40000),
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sessionToken: token, step: 'respond',
-        level: levelRef.current, focus: dailyRef.current?.focus, messages: messagesRef.current }),
+      body: JSON.stringify({ sessionToken: token, step: 'respond', paired: true, seconds,
+        level: levelRef.current, examples: examples.current, messages: messagesRef.current }),
     });
     if (!res.ok) throw Error('El coach no pudo responder. Tu intervención quedó en la conversación.');
-    const { text, effectiveLevel } = await res.json();
-    if (token !== sessionTokenRef.current) return;
+    const { text, effectiveLevel, coach } = await res.json();
+    if (token !== sessionTokenRef.current || elapsedMs() >= 300000 || finishing.current ||
+        (!closingTurn && elapsedMs() >= 270000)) return;
     messagesRef.current.push({ role: 'assistant', content: text });
-    const id = showCoach(text, effectiveLevel);
-    await speakTurn(id, text);
-  }, [showCoach, speakTurn]);
+    const entry: SubtitleEntry = {
+      id: 'coach-' + Date.now(), speaker: 'coach', text, level: effectiveLevel, isFinal: true,
+      timestamp: elapsedMs(), help: { coach, questionEs: coach.map((p: {es:string})=>p.es).join(' '),
+        loading: suggest && !closingTurn },
+    };
+    setSubtitles(previous => [...previous, entry]);
+    const voice = speakTurn(entry.id, text);
+    if (!closingTurn) void requestHelp(entry);
+    await voice;
+  }, [requestHelp, speakTurn, suggest]);
 
   const handleAudioBlob = useCallback(async (blob: Blob, mimeType: string) => {
     const start = startedAtRef.current;
+    const timestamp = elapsedMs();
+    transcribing.current = true;
     try {
-      const token = await finalToken();
+      const token = sessionTokenRef.current;
       if (!token) return;
       const form = new FormData();
       form.append('sessionToken', token);
@@ -253,14 +226,20 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       if (token !== sessionTokenRef.current) return;
       if (!text?.trim()) throw Error('No se detectó voz. Inténtalo de nuevo.');
       const entry: SubtitleEntry = { id: 'user-' + Date.now(), speaker: 'user', text,
-        audio: remember && recordMe ? blob : undefined, isFinal: true, timestamp: elapsedMs() };
+        audio: remember && recordMe ? blob : undefined, isFinal: true, timestamp };
       setSubtitles(prev => [...prev, entry]);
       messagesRef.current.push({ role: 'user', content: text });
+      transcribing.current = false;
       await respond(token);
     } catch (err) {
-      if (start === startedAtRef.current) setError(err instanceof Error ? err.message : 'Error al procesar el audio.');
+      if (start !== startedAtRef.current) return;
+      if (transcribing.current && remember && recordMe) setSubtitles(prev => [...prev, {
+        id: 'unheard-' + Date.now(), speaker: 'user', text: '[inaudible]', audio: blob, timestamp, isFinal: true,
+      }]);
+      transcribing.current = false;
+      setError(err instanceof Error ? err.message : 'Error al procesar el audio.');
     }
-  }, [respond, finalToken, remember, recordMe]);
+  }, [respond, remember, recordMe]);
 
   const releaseMic = useCallback(() => {
     const capture = audioCaptureRef.current;
@@ -274,7 +253,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
   }, []);
 
   const beginRecording = async () => {
-    if (recordingState !== 'idle' || !sessionTokenRef.current) return;
+    if (elapsedMs() >= 300000 || recordingState !== 'idle' || !sessionTokenRef.current) return;
     releaseMic();
     setVoiceRetry(undefined);
     setError(null);
@@ -292,6 +271,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
       await capture.start();
       // El usuario puede cancelar o terminar la sesión durante el permiso.
       if (audioCaptureRef.current !== capture) return capture.stop();
+      if (elapsedMs() >= 300000) return capture.stop();
       capture.startRecording();
     } catch (err) {
       if (audioCaptureRef.current !== capture) return;
@@ -330,6 +310,9 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
 
       const now = Date.now();
       setSaveStatus('');
+      examples.current = [];
+      closed.current = finishing.current = transcribing.current = false;
+      setClosing(false);
       setExpired(false);
       setPlaying(false);
       setAsReading(true);
@@ -386,6 +369,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
     if (audioElementRef.current?.src) URL.revokeObjectURL(audioElementRef.current.src);
     audioElementRef.current = null;
     setRecordingState('idle');
+    setSubtitles(prev => prev.map(e => e.help?.loading ? { ...e, help: { ...e.help, loading:false } } : e));
     const transcript = messagesRef.current.slice();
     sessionTokenRef.current = null;
     messagesRef.current = [];
@@ -396,12 +380,51 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
     requestFeedback(transcript);
   }, [requestFeedback, releaseMic]);
 
-  const expire = useCallback(() => setExpired(true), []);
+  const finish = useCallback(() => {
+    if (!sessionTokenRef.current) return;
+    finishing.current = true;
+    const capture = audioCaptureRef.current;
+    if (capture?.state === 'recording') capture.stopRecording();
+    else if (!transcribing.current) endSession();
+    setExpired(true);
+  }, [endSession]);
+
+  const expire = useCallback(() => {
+    setExpired(true);
+    const capture = audioCaptureRef.current;
+    if (capture?.state === 'recording' && capture.speaking && elapsedMs() < 330000) return;
+    finish();
+  }, [finish]);
+
   useEffect(() => {
-    if (expired && state === 'active' && recordingState === 'idle' && !playing && !pastedText.trim()) {
-      endSession();
-    }
-  }, [expired, state, recordingState, playing, pastedText, endSession]);
+    if (!startedAt) return;
+    const tick = () => {
+      const ms = elapsedMs();
+      if (ms >= 270000) setClosing(true);
+      if (ms >= 300000) expire();
+    };
+    const timers = [270000,300000,330000].map(ms=>setTimeout(tick, Math.max(0,ms-elapsedMs())));
+    const poll = setInterval(tick, 200);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      timers.forEach(clearTimeout);
+      clearInterval(poll);
+      document.removeEventListener('visibilitychange', tick);
+    };
+  }, [startedAt, expire]);
+
+  useEffect(() => {
+    const token = sessionTokenRef.current;
+    if (!token || state !== 'active') return;
+    if (expired && recordingState === 'idle') return endSession();
+    if (!closing || expired || closed.current || playing || recordingState !== 'idle' || !messagesRef.current.length) return;
+    setRecordingState('processing');
+    void respond(token).catch(() => {
+      if (sessionTokenRef.current === token) setError('No se pudo generar la despedida.');
+    }).finally(() => {
+      if (sessionTokenRef.current === token) setRecordingState('idle');
+    });
+  }, [closing, expired, state, recordingState, playing, respond, endSession]);
 
   const copyConversation = useCallback(() => {
     const text = subtitles
@@ -415,13 +438,18 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
 
   const sendPastedText = async () => {
     const text = pastedText.trim();
+    if (elapsedMs() >= 300000) return;
+    if (asReading && (detectLanguage(text) === 'es' || /[¿¡]|Jehová/i.test(text))) {
+      setError('Pega la lectura original en inglés para practicar.');
+      return;
+    }
     if (!text || recordingState !== 'idle' || !sessionTokenRef.current) return;
     const start = startedAtRef.current;
     setRecordingState('processing');
     setVoiceRetry(undefined);
     setError(null);
     try {
-      const token = await finalToken();
+      const token = sessionTokenRef.current;
       if (!token) return;
       if (asReading) dailyRef.current = null;
       messagesRef.current.push({ role: 'user', content: asReading ? '[Texto para analizar]: ' + text : text });
@@ -463,10 +491,10 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
   };
 
   const lastCoach = subtitles.at(-1);
-  const hint = paused && suggest && recordingState === 'recording' && lastCoach?.speaker === 'coach'
+  const hint = !closing && paused && suggest && recordingState === 'recording' && lastCoach?.speaker === 'coach'
     ? lastCoach.help?.starter ?? sentenceStarter(lastCoach.text, subtitles.findLast(e => e.sourceText)?.sourceText ?? '')
     : null;
-  const opening = lastCoach?.help?.answers?.[0]?.en.split(/\s+/);
+  const opening = lastCoach?.help?.answers?.[0];
 
   return (
     <div>
@@ -501,9 +529,9 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
               <small>Incluye el texto que pegues. Quien use este perfil del navegador podrá acceder al historial.</small>
             </>}
           </div>
-          <DailyPractice start={startSession} />
+          {/* DailyPractice and PDF import are parked for future study mode. */}
           <button onClick={() => startSession()}>Iniciar sesión de práctica</button>
-          <small> · Conversación libre o texto manual</small>
+          <small> · Conversación libre o texto del día en inglés</small>
         </>
       )}
 
@@ -516,22 +544,23 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
           <header className="session-bar">
             <SessionTimer maxMinutes={5} startedAt={startedAt} onExpire={expire} />
             {voiceLabel}
-            <button onClick={endSession}>Terminar</button>
+            <button onClick={finish} disabled={expired && recordingState !== "recording"}>Terminar</button>
           </header>
 
-          {expired && <small role="status">Tiempo cumplido. Puedes terminar tu intervención antes del resumen.</small>}
+          {closing && !expired && <small>Últimos 30 segundos · Cierre</small>}
+          {expired && <small role="status">{recordingState === 'recording' ? 'Termina tu frase. Límite de grabación 5:30.' : 'Guardando tu última intervención…'}</small>}
           {!firstTurn && <Subtitles entries={subtitles} suggest={suggest} retry={requestHelp} />}
 
           {showEditor && (
             <div className={firstTurn ? 'text-editor intro' : 'text-editor'}>
               <select aria-label="Uso del texto" value={asReading ? 'source' : 'answer'}
                 onChange={e => setAsReading(e.target.value === 'source')}>
-                <option value="source">Lectura o tema para conversar</option>
+                <option value="source">Lectura o tema en inglés</option>
                 <option value="answer">Mi respuesta en inglés</option>
               </select>
               <textarea
                 id="daily-text"
-                aria-label="Texto de la práctica" placeholder={asReading ? "Pega la lectura o el tema…" : "Escribe tu respuesta en inglés…"}
+                aria-label="Texto de la práctica" placeholder={asReading ? "Pega el texto del día en inglés…" : "Escribe tu respuesta en inglés…"}
                 value={pastedText}
                 onChange={e => setPastedText(e.target.value)}
                 rows={firstTurn ? 5 : 2}
@@ -547,7 +576,7 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
           )}
 
           {error && <div role="alert">{error}</div>}
-          {voiceRetry && recordingState === 'idle' && <div className="editor-actions">
+          {!closing && voiceRetry && recordingState === 'idle' && <div className="editor-actions">
             <select aria-label="Cambiar voz" value={ttsProvider} onChange={e => setTtsProvider(e.target.value as TTSEngineId)}>
               {TTS_ENGINE_OPTIONS.filter(o => o.available).map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
             </select>
@@ -555,7 +584,8 @@ export default function VoiceSession({ password, provider, onProviderChange }: P
           </div>}
           {hint && <aside className="pause-hint">
             <small>Si necesitas una pista</small>
-            <div lang="en">{opening && opening.length > 5 ? opening.slice(0, 4).join(' ') + '…' : hint.en}</div>
+            <div lang="en">{opening?.en ?? hint.en}</div>
+            <div lang="es">{opening?.es ?? hint.es}</div>
           </aside>}
           <footer className="voice-controls">
             {recordingState === 'idle' && <>
